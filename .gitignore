@@ -1,0 +1,42 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*secret*
+*credentials*
+
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node & Frontend build artifacts
+frontend/node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# Local caches, SQLite, raw downloads & traces
+data_cache/
+*.sqlite
+*.sqlite3
+*.db
+*.log
+playwright-report/
+test-results/
+browser_traces/
+artifacts/
+backups/
+*.zip
+
+# Keep source PDFs out of Git
+*Round1*.pdf
+*Guidelines*.pdf
+*Protocol*.pdf
+tmp/

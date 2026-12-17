@@ -1,0 +1,12 @@
+[project]
+name = "algo-x-ray"
+version = "0.1.0"
+description = "Algo X-Ray — Pre-subscription crash exposure, overlap, and paper-entry guard for Delta Exchange India"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "live: marks tests that hit real public Delta Exchange endpoints (deselect with '-m \"not live\"')",
+    "browser: marks Playwright end-to-end browser tests",
+]

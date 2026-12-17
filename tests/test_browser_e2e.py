@@ -1,0 +1,172 @@
+"""Playwright end-to-end browser verification on desktop (1366x768) and mobile (390x844, 360x800)."""
+
+from __future__ import annotations
+
+import os
+import socket
+import threading
+import time
+from pathlib import Path
+
+import pytest
+import uvicorn
+from playwright.sync_api import sync_playwright
+
+from backend.app import create_app
+from backend.delta.feed import MarketFeedCollector
+from backend.delta.history import HistoryCacheStore
+from backend.settings import PROJECT_ROOT, load_settings
+from tests.conftest import make_fixture_crash_series, make_fixture_snapshot, make_fixture_stress_days
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def _start_server(tmp_path: Path, use_live_feed: bool = False):
+    port = _free_port()
+    settings = load_settings(
+        environ={"XRAY_PORT": str(port)},
+        cache_dir=PROJECT_ROOT / "data_cache" if use_live_feed else tmp_path,
+    )
+    if use_live_feed:
+        app = create_app(settings=settings, start_background=True)
+    else:
+        collector = MarketFeedCollector(settings)
+        collector.latest_snapshot = make_fixture_snapshot()
+        hist_store = HistoryCacheStore(tmp_path)
+        hist_store.save_series(make_fixture_crash_series())
+        hist_store.save_hourly_context([], [], make_fixture_stress_days(), "MARK:BTCUSD", "MARK:ETHUSD")
+        app = create_app(settings=settings, collector=collector, history_store=hist_store, start_background=False)
+
+    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+
+    # Wait until listening
+    for _ in range(80):
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                break
+        except OSError:
+            time.sleep(0.15)
+    return server, thread, f"http://127.0.0.1:{port}"
+
+
+@pytest.mark.browser
+def test_browser_full_user_journey_desktop_and_mobile(tmp_path: Path):
+    use_live = os.environ.get("XRAY_BROWSER_LIVE", "0") == "1"
+    shot_dir = Path(os.environ.get("XRAY_SCREENSHOT_DIR", str(tmp_path)))
+    shot_dir.mkdir(parents=True, exist_ok=True)
+
+    server, thread, base_url = _start_server(tmp_path, use_live_feed=use_live)
+    console_errors: list[str] = []
+    page_errors: list[str] = []
+
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+
+            # 1. Desktop 1366x768 check
+            ctx = browser.new_context(viewport={"width": 1366, "height": 768})
+            page = ctx.new_page()
+            page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
+            page.on("pageerror", lambda e: page_errors.append(str(e)))
+
+            page.goto(base_url, wait_until="domcontentloaded")
+            page.get_by_text("Stressed stop loss").wait_for(timeout=20000)
+
+            # Check first-screen horizontal overflow = 0 and chart non-clipped
+            overflow_desktop = page.evaluate("document.documentElement.scrollWidth > window.innerWidth")
+            assert overflow_desktop is False
+            svg_box = page.locator("svg.chart-svg").bounding_box()
+            assert svg_box is not None and svg_box["width"] > 400 and svg_box["height"] > 150
+
+            # Save initial desktop screenshot
+            page.screenshot(path=str(shot_dir / "desktop_initial.png"), full_page=True)
+
+            # Edit allocation to non-preset value (₹55,000) and stop % to 25%
+            cand_alloc = page.locator("#cand-alloc")
+            cand_alloc.fill("55000")
+            page.locator("#cand-stop").fill("25")
+            page.wait_for_timeout(700)
+            page.get_by_text("2. X-Ray Result").wait_for()
+
+            # Switch to Custom adverse shock if needed or verify budget-based decision change
+            page.locator("#scenario-kind").select_option("custom")
+            page.wait_for_timeout(700)
+            page.locator("#custom-btc").fill("-20")
+            page.locator("#custom-eth").fill("-25")
+            page.wait_for_timeout(800)
+
+            # Set tight budget ₹5,000 to verify breach -> approve -> blocked attempt
+            page.locator("#budget-input").fill("5000")
+            page.wait_for_timeout(800)
+            page.get_by_text("Exceeds ₹5,000 limit").wait_for(timeout=10000)
+
+            # Approve guard on breaching plan
+            consent_box = page.locator("input[type='checkbox']").first
+            consent_box.check()
+            page.get_by_role("button", name="Approve entry guard").click()
+            page.get_by_text("PAUSED BREACH").wait_for(timeout=5000)
+
+            # Try paper entry -> must be BLOCKED, queue stays 0
+            page.get_by_role("button", name="Try paper entry").click()
+            page.get_by_text("ENTRY BLOCKED SERVER-SIDE").wait_for(timeout=5000)
+            page.get_by_text("Queue count: 0 → 0").wait_for()
+
+            # Revoke, set generous budget ₹1,80,000, re-approve, and attempt -> QUEUED_LOCAL_PAPER (0 -> 1)
+            page.get_by_role("button", name="Revoke").click()
+            page.locator("#budget-input").fill("180000")
+            page.wait_for_timeout(800)
+            page.get_by_text("Within limit").wait_for(timeout=10000)
+            page.get_by_role("button", name="Approve entry guard").click()
+            page.get_by_text("Guard: ARMED").wait_for(timeout=5000)
+            page.get_by_role("button", name="Try paper entry").click()
+            page.get_by_text("ACCEPTED INTO LOCAL PAPER QUEUE").wait_for(timeout=5000)
+            page.get_by_text("Queue count: 0 → 1").wait_for()
+
+            # Compare plans
+            page.get_by_role("button", name="Swap at equal amount & find smaller size").click()
+            page.get_by_text("Side-by-side & ₹1,000 resize search").wait_for(timeout=10000)
+
+            # Open Evidence drawer via keyboard/click, check Formulas/ML/ES99 tab and Escape
+            page.get_by_role("button", name="Evidence").click()
+            page.get_by_role("dialog").wait_for(timeout=5000)
+            page.get_by_role("tab", name="Formulas & Stops").click()
+            page.get_by_text("Observational GBDT Exposure Inference").wait_for(timeout=5000)
+            page.get_by_text("Exploratory Synthetic Jump Distribution").wait_for(timeout=5000)
+            page.screenshot(path=str(shot_dir / "desktop_evidence_ml_es99.png"), full_page=False)
+            page.keyboard.press("Escape")
+            page.get_by_role("dialog").wait_for(state="detached")
+
+            # Reset demo
+            page.get_by_role("button", name="Reset").click()
+            page.wait_for_timeout(700)
+            assert page.locator("#budget-input").input_value() == "30000"
+
+            ctx.close()
+
+            # 2. Mobile 390x844 and 360x800 checks (no horizontal overflow)
+            for width, height, tag in [(390, 844, "mobile_390"), (360, 800, "mobile_360")]:
+                m_ctx = browser.new_context(viewport={"width": width, "height": height})
+                m_page = m_ctx.new_page()
+                m_page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
+                m_page.on("pageerror", lambda e: page_errors.append(str(e)))
+                m_page.goto(base_url, wait_until="domcontentloaded")
+                m_page.get_by_text("Stressed stop loss").wait_for(timeout=20000)
+                m_overflow = m_page.evaluate("document.documentElement.scrollWidth > window.innerWidth")
+                assert m_overflow is False, f"Horizontal overflow detected at {width}x{height}"
+                m_page.screenshot(path=str(shot_dir / f"{tag}.png"), full_page=True)
+                m_ctx.close()
+
+            browser.close()
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)
+
+    assert not console_errors, f"Console errors: {console_errors}"
+    assert not page_errors, f"Page errors: {page_errors}"
