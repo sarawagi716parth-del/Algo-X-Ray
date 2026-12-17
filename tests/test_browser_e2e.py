@@ -85,8 +85,8 @@ def test_browser_full_user_journey_desktop_and_mobile(tmp_path: Path):
             svg_box = page.locator("svg.chart-svg").bounding_box()
             assert svg_box is not None and svg_box["width"] > 400 and svg_box["height"] > 150
 
-            # Save initial desktop screenshot
-            page.screenshot(path=str(shot_dir / "desktop_initial.png"), full_page=True)
+            # Save initial desktop screenshot (1366x768)
+            page.screenshot(path=str(shot_dir / "after_1366.png"), full_page=True)
 
             # Edit allocation to non-preset value (₹55,000) and stop % to 25%
             cand_alloc = page.locator("#cand-alloc")
@@ -95,7 +95,8 @@ def test_browser_full_user_journey_desktop_and_mobile(tmp_path: Path):
             page.wait_for_timeout(700)
             page.get_by_text("2. X-Ray Result").wait_for()
 
-            # Switch to Custom adverse shock if needed or verify budget-based decision change
+            # Expand collapsible advanced simulation settings and switch to custom shock
+            page.locator("summary").click()
             page.locator("#scenario-kind").select_option("custom")
             page.wait_for_timeout(700)
             page.locator("#custom-btc").fill("-20")
@@ -108,38 +109,46 @@ def test_browser_full_user_journey_desktop_and_mobile(tmp_path: Path):
             page.get_by_text("Exceeds ₹5,000 limit").wait_for(timeout=10000)
 
             # Approve guard on breaching plan
-            consent_box = page.locator("input[type='checkbox']").first
+            consent_box = page.locator("section[aria-labelledby='guard-heading'] input[type='checkbox']").first
             consent_box.check()
             page.get_by_role("button", name="Approve entry guard").click()
-            page.get_by_text("PAUSED BREACH").wait_for(timeout=5000)
+            page.get_by_text("PAUSED · BREACH").wait_for(timeout=5000)
 
             # Try paper entry -> must be BLOCKED, queue stays 0
             page.get_by_role("button", name="Try paper entry").click()
             page.get_by_text("ENTRY BLOCKED SERVER-SIDE").wait_for(timeout=5000)
-            page.get_by_text("Queue count: 0 → 0").wait_for()
+            page.get_by_text("Paper queue count: 0 → 0").wait_for()
 
             # Revoke, set generous budget ₹1,80,000, re-approve, and attempt -> QUEUED_LOCAL_PAPER (0 -> 1)
             page.get_by_role("button", name="Revoke").click()
             page.locator("#budget-input").fill("180000")
             page.wait_for_timeout(800)
-            page.get_by_text("Within limit").wait_for(timeout=10000)
+            page.get_by_text("Within budget", exact=True).wait_for(timeout=10000)
             page.get_by_role("button", name="Approve entry guard").click()
             page.get_by_text("Guard: ARMED").wait_for(timeout=5000)
             page.get_by_role("button", name="Try paper entry").click()
             page.get_by_text("ACCEPTED INTO LOCAL PAPER QUEUE").wait_for(timeout=5000)
-            page.get_by_text("Queue count: 0 → 1").wait_for()
+            page.get_by_text("Paper queue count: 0 → 1").wait_for()
 
             # Compare plans
             page.get_by_role("button", name="Swap at equal amount & find smaller size").click()
             page.get_by_text("Side-by-side & ₹1,000 resize search").wait_for(timeout=10000)
 
-            # Open Evidence drawer via keyboard/click, check Formulas/ML/ES99 tab and Escape
-            page.get_by_role("button", name="Evidence").click()
+            # Open Evidence -> AI & ML Validation tab and verify heatmap & metrics
+            page.get_by_role("button", name="AI & ML").click()
             page.get_by_role("dialog").wait_for(timeout=5000)
-            page.get_by_role("tab", name="Formulas & Stops").click()
-            page.get_by_text("Observational GBDT Exposure Inference").wait_for(timeout=5000)
-            page.get_by_text("Exploratory Synthetic Jump Distribution").wait_for(timeout=5000)
-            page.screenshot(path=str(shot_dir / "desktop_evidence_ml_es99.png"), full_page=False)
+            page.get_by_text("Observational exposure classifier only:").wait_for(timeout=5000)
+            page.get_by_text("Confusion Matrix").wait_for(timeout=5000)
+            page.screenshot(path=str(shot_dir / "after_ml_tab.png"), full_page=False)
+
+            # Switch to Monte Carlo & ES99 tab, run interactive POST /api/es99 simulation, verify histogram
+            page.get_by_role("tab", name="Monte Carlo & ES99").click()
+            page.locator("#es99-jump-pct").fill("-20")
+            page.locator("#es99-jump-prob").fill("25")
+            page.get_by_role("button", name="Run Simulation").click()
+            page.get_by_text("Simulated 2-Hour Portfolio Loss Distribution").wait_for(timeout=8000)
+            page.screenshot(path=str(shot_dir / "after_es99_tab.png"), full_page=False)
+
             page.keyboard.press("Escape")
             page.get_by_role("dialog").wait_for(state="detached")
 
@@ -150,8 +159,8 @@ def test_browser_full_user_journey_desktop_and_mobile(tmp_path: Path):
 
             ctx.close()
 
-            # 2. Mobile 390x844 and 360x800 checks (no horizontal overflow)
-            for width, height, tag in [(390, 844, "mobile_390"), (360, 800, "mobile_360")]:
+            # 2. Desktop 1920x1080 + Mobile 390x844 and 360x800 checks (no horizontal overflow)
+            for width, height, tag in [(1920, 1080, "after_1920"), (390, 844, "after_mobile_390"), (360, 800, "after_mobile_360")]:
                 m_ctx = browser.new_context(viewport={"width": width, "height": height})
                 m_page = m_ctx.new_page()
                 m_page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)

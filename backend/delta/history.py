@@ -354,18 +354,37 @@ class HistoryCacheStore:
 
 
 async def warm_all_history(client: DeltaReadOnlyClient, cache_dir: Path, days: int = 90) -> dict[str, Any]:
-    """Fetch and cache the Oct 10 2025 event, 90d hourly context, and worst-stress alternate 1m event."""
+    """Fetch and cache the Oct 10 2025 event, 90d hourly context, and worst-stress alternate event.
+
+    Falls back cleanly to 5-minute bars (explicitly labelled) only if 1-minute data is unavailable.
+    """
     store = HistoryCacheStore(cache_dir)
     manifest_entries: list[dict[str, Any]] = []
 
-    oct_series = await fetch_paired_series(
-        client,
-        event_id=OCT_10_2025_EVENT_ID,
-        title="10 Oct 2025 Crash (20:00–22:00 UTC · 11 Oct 01:30–03:30 IST)",
-        start_utc=OCT_10_START_UTC,
-        end_utc=OCT_10_END_UTC,
-        resolution="1m",
-    )
+    try:
+        oct_series = await fetch_paired_series(
+            client,
+            event_id=OCT_10_2025_EVENT_ID,
+            title="10 Oct 2025 Crash (20:00–22:00 UTC · 11 Oct 01:30–03:30 IST)",
+            start_utc=OCT_10_START_UTC,
+            end_utc=OCT_10_END_UTC,
+            resolution="1m",
+        )
+    except DeltaAPIError as exc_1m:
+        oct_series = await fetch_paired_series(
+            client,
+            event_id=OCT_10_2025_EVENT_ID,
+            title="10 Oct 2025 Crash (20:00–22:00 UTC · 5m fallback)",
+            start_utc=OCT_10_START_UTC,
+            end_utc=OCT_10_END_UTC,
+            resolution="5m",
+        )
+        oct_series = oct_series.model_copy(
+            update={
+                "is_fallback": True,
+                "fallback_reason": f"1m history unavailable ({exc_1m.category}); fell back to 5m bars (coarser stop timing).",
+            }
+        )
     store.save_series(oct_series)
     manifest_entries.append(
         {

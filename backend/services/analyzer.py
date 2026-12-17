@@ -455,6 +455,40 @@ def run_analysis(
         ),
     }
 
+    ml_report_out: dict[str, Any] | None = None
+    if ml_service and ml_service.report:
+        ml_report_out = dict(ml_service.report)
+        cm = ml_report_out.get("confusion_matrix") or []
+        class_labels = ["Short volatility", "Long volatility", "Directional", "Flat / Mixed"]
+        if len(cm) == 4:
+            per_cls = []
+            for idx_c, cname in enumerate(class_labels):
+                tp = int(cm[idx_c][idx_c])
+                fn = int(sum(cm[idx_c]) - tp)
+                fp = int(sum(cm[r][idx_c] for r in range(4)) - tp)
+                prec = tp / max(1, tp + fp)
+                rec_c = tp / max(1, tp + fn)
+                f1_c = (2 * prec * rec_c / (prec + rec_c)) if (prec + rec_c) > 0 else 0.0
+                per_cls.append({
+                    "class_name": cname,
+                    "precision": round(prec, 4),
+                    "recall": round(rec_c, 4),
+                    "f1": round(f1_c, 4),
+                    "support": tp + fn,
+                })
+            ml_report_out["per_class_metrics"] = per_cls
+        if hourly_btc and hourly_eth:
+            n_h = min(len(hourly_btc), len(hourly_eth))
+            sp = int(n_h * 0.70)
+            if 0 < sp < n_h:
+                ml_report_out["train_last_bar_utc"] = hourly_btc[sp - 1].time_utc.isoformat()
+                ml_report_out["test_first_bar_utc"] = hourly_btc[sp].time_utc.isoformat()
+                ml_report_out["chronological_gap_seconds"] = hourly_btc[sp].timestamp - hourly_btc[sp - 1].timestamp
+        ml_report_out["calibration_note"] = (
+            "Tree probabilities are uncalibrated raw predict_proba scores; values ≥ 0.9995 round to 100.0%. "
+            "On held-out tests, misclassified collar_mixed boundary cases still received ~1.0 confidence (multi-class Brier score 0.04504)."
+        )
+
     rec = AnalysisRecord(
         analysis_id=analysis_id,
         revision=req.revision,
@@ -493,7 +527,7 @@ def run_analysis(
         decision_preview=decision_preview,
         explanation_facts=facts,
         ml_exposure=ml_exposure,
-        ml_model_report=ml_service.report if ml_service else None,
+        ml_model_report=ml_report_out,
         es99=es99_res,
     )
     return rec, None

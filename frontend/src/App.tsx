@@ -50,10 +50,17 @@ function validatePlanLocally(plan: PlanInput): string[] {
   return errs;
 }
 
+const TrashIcon: React.FC = () => (
+  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <path d="M2.5 4.5H13.5M6 4.5V3H10V4.5M5 4.5L5.5 13H10.5L11 4.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
 export const App: React.FC = () => {
   const [bootstrap, setBootstrap] = useState<BootstrapResponse | null>(null);
   const [status, setStatus] = useState<StatusResponse | null>(null);
   const [plan, setPlan] = useState<PlanInput | null>(null);
+  const [selectedPresetId, setSelectedPresetId] = useState<string>('priya_default');
   const [undoStack, setUndoStack] = useState<PlanInput[]>([]);
   const [analysis, setAnalysis] = useState<AnalysisResponse | null>(null);
   const [comparison, setComparison] = useState<CompareResponse | null>(null);
@@ -66,7 +73,7 @@ export const App: React.FC = () => {
   const [isOutdated, setIsOutdated] = useState<boolean>(false);
 
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
-  const [drawerTab, setDrawerTab] = useState<EvidenceTab>('feed');
+  const [drawerTab, setDrawerTab] = useState<EvidenceTab>('ml');
 
   const [baselineLossPaise, setBaselineLossPaise] = useState<number | null>(null);
   const [baselineBudgetInr, setBaselineBudgetInr] = useState<number | null>(null);
@@ -126,7 +133,6 @@ export const App: React.FC = () => {
         if (!res.ok) {
           throw new Error(data.detail || `Analysis failed (HTTP ${res.status})`);
         }
-        // Discard late response if newer revision was issued
         if (nextRev !== revRef.current) return;
         const rec = data as AnalysisResponse;
         setAnalysis(rec);
@@ -149,7 +155,6 @@ export const App: React.FC = () => {
     [refreshStatusAndGuard]
   );
 
-  // Initial bootstrap
   useEffect(() => {
     let active = true;
     (async () => {
@@ -176,7 +181,6 @@ export const App: React.FC = () => {
     };
   }, [executeAnalyze, refreshStatusAndGuard]);
 
-  // 4-second polling for live feed status and guard state
   useEffect(() => {
     const id = window.setInterval(() => {
       void refreshStatusAndGuard();
@@ -184,7 +188,6 @@ export const App: React.FC = () => {
     return () => window.clearInterval(id);
   }, [refreshStatusAndGuard]);
 
-  // Debounced analysis when plan edits occur
   const firstMountSkipRef = useRef(true);
   useEffect(() => {
     if (!plan || !bootstrap) return;
@@ -313,6 +316,7 @@ export const App: React.FC = () => {
     const data = await res.json();
     csrfRef.current = data.csrf_token;
     revRef.current = 0;
+    setSelectedPresetId('priya_default');
     setUndoStack([]);
     setComparison(null);
     setBaselineLossPaise(null);
@@ -358,7 +362,7 @@ export const App: React.FC = () => {
 
   const feedAgeText =
     status?.feed.feed_age_seconds !== null && status?.feed.feed_age_seconds !== undefined
-      ? `${status.feed.feed_age_seconds.toFixed(0)}s old`
+      ? `${status.feed.feed_age_seconds.toFixed(0)}s`
       : 'Offline';
 
   const feedPillClass =
@@ -368,46 +372,80 @@ export const App: React.FC = () => {
       ? 'pill-warn'
       : 'pill-live';
 
-  const keyPillClass =
+  const shortKeyLabel =
     status?.team_key.state === 'verified'
-      ? 'pill-live'
+      ? 'Key: Verified'
       : status?.team_key.state === 'failed' || status?.team_key.state === 'setup_error'
-      ? 'pill-bad'
-      : 'pill-warn';
+      ? 'Key: Check failed'
+      : 'Key: Pending';
 
   const combined = analysis?.combined;
+  const budgetPaise = (analysis?.request.budget_inr ?? 1) * 100;
+  const utilPct = combined ? Math.round((combined.stressed_loss_paise / budgetPaise) * 1000) / 10 : 0;
+  const isNearLimit = !!combined && !combined.breaches_budget && utilPct >= 80;
+
   const heroToneClass =
     !analysis || analysis.evidence_status !== 'ok' || analysis.depends_on_execution
       ? 'hero-uncertain'
       : combined?.breaches_budget
       ? 'hero-breach'
+      : isNearLimit
+      ? 'hero-near'
       : 'hero-pass';
+
+  const compliancePill =
+    !analysis || analysis.evidence_status !== 'ok'
+      ? { label: 'Insufficient evidence', cls: 'pill-warn' }
+      : combined?.breaches_budget
+      ? { label: 'Over budget', cls: 'pill-bad' }
+      : isNearLimit
+      ? { label: 'Near limit', cls: 'pill-warn' }
+      : { label: 'Within budget', cls: 'pill-live' };
+
+  const utilColor = combined?.breaches_budget ? '#dc2626' : isNearLimit ? '#d97706' : '#16a34a';
+
+  // Before vs after & sleeve contribution bar maxima
+  const beforeLossP = analysis?.before.stressed_loss_paise ?? 0;
+  const combLossP = combined?.stressed_loss_paise ?? 0;
+  const maxBarRef = Math.max(1, beforeLossP, combLossP, budgetPaise);
+  const worstIdx = combined?.worst_bar_index ?? 0;
+  const maxContribAbs = analysis
+    ? Math.max(1, ...analysis.per_sleeve.map((s) => Math.abs(s.stressed_series_paise[worstIdx] ?? 0)))
+    : 1;
 
   return (
     <div className="app-shell">
       <header className="top-header">
         <div className="brand-group">
-          <h1 className="brand-title">Algo X-Ray</h1>
-          <span className="brand-tag">See the crash before you subscribe</span>
+          <svg className="brand-logo" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <rect width="32" height="32" rx="7" fill="#0F1E36" />
+            <path d="M6 20L12 13L17 17L26 8" stroke="#60A5FA" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+            <path d="M6 24H26" stroke="#94A3B8" strokeWidth="1.5" strokeDasharray="3 2" />
+            <circle cx="17" cy="17" r="2.5" fill="#EF4444" stroke="#FFFFFF" strokeWidth="1" />
+          </svg>
+          <div>
+            <h1 className="brand-title">Algo X-Ray</h1>
+            <div className="brand-tag">See the crash before you subscribe</div>
+          </div>
         </div>
 
         <div className="header-pills">
-          <span className={`pill ${feedPillClass}`} title={status?.feed.source_label ?? ''}>
-            {status?.feed.ws_connected ? 'Live WS+REST' : status?.feed.feed_mode ?? 'Connecting'} · {feedAgeText}
+          <span className={`pill pill-fixed-feed ${feedPillClass}`} title={status?.feed.source_label ?? ''}>
+            <span className="status-dot" />
+            {status?.feed.ws_connected ? 'Live WS' : status?.feed.feed_mode ?? 'Feed'} · {feedAgeText}
           </span>
-          <span className={`pill ${keyPillClass}`} title={status?.team_key.message ?? ''}>
-            {status?.team_key.badge ?? 'Public data · team key pending'}
+          <span className="pill pill-subtle" title={status?.team_key.message ?? ''}>
+            {shortKeyLabel}
           </span>
-          {hasNewPrices && (
-            <button
-              type="button"
-              className="btn btn-sm btn-primary"
-              onClick={() => void executeAnalyze(plan)}
-            >
-              New prices available · Refresh
-            </button>
-          )}
-          <button type="button" className="btn btn-sm" onClick={() => openEvidence('feed')}>
+          <button
+            type="button"
+            className={`btn btn-sm ${hasNewPrices ? 'btn-primary' : ''}`}
+            onClick={() => void executeAnalyze(plan)}
+            title="Re-run analysis on latest server snapshot"
+          >
+            {hasNewPrices ? 'New prices · Refresh' : 'Refresh'}
+          </button>
+          <button type="button" className="btn btn-sm" onClick={() => openEvidence('ml')}>
             Evidence
           </button>
           <button type="button" className="btn btn-sm" onClick={() => void handleResetDemo()}>
@@ -458,26 +496,30 @@ export const App: React.FC = () => {
             <h2 id="plan-heading" className="card-title">
               1. Build plan
             </h2>
-            <span className="muted">All inputs editable</span>
-          </div>
-
-          <div className="preset-row" aria-label="Quick input presets">
-            {bootstrap.presets.map((pr) => (
-              <button
-                key={pr.id}
-                type="button"
-                className="btn btn-sm"
-                onClick={() => updatePlan(() => clonePlan(pr.plan))}
-              >
-                {pr.label}
-              </button>
-            ))}
+            <select
+              aria-label="Load demo preset"
+              className="select"
+              style={{ width: 'auto', maxWidth: 235, fontSize: '0.78rem', padding: '4px 8px' }}
+              value={selectedPresetId}
+              onChange={(e) => {
+                const chosen = bootstrap.presets.find((pr) => pr.id === e.target.value);
+                if (!chosen) return;
+                setSelectedPresetId(chosen.id);
+                updatePlan(() => clonePlan(chosen.plan));
+              }}
+            >
+              {bootstrap.presets.map((pr) => (
+                <option key={pr.id} value={pr.id}>
+                  Preset: {pr.label}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="field-grid-2">
             <div>
               <label htmlFor="capital-input" className="field-label">
-                Total capital (₹)
+                Total capital ({formatInr(plan.capital_inr)})
               </label>
               <input
                 id="capital-input"
@@ -494,7 +536,7 @@ export const App: React.FC = () => {
             </div>
             <div>
               <label htmlFor="budget-input" className="field-label">
-                Max loss tolerance (₹)
+                Loss budget ({formatInr(plan.budget_inr)})
               </label>
               <input
                 id="budget-input"
@@ -513,7 +555,7 @@ export const App: React.FC = () => {
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '8px 0 6px' }}>
             <span className="field-label" style={{ margin: 0 }}>
-              Existing strategies ({plan.existing.length})
+              Existing portfolio ({plan.existing.length})
             </span>
             {plan.existing.length < 4 && usedIds.size < 5 && (
               <button
@@ -550,19 +592,20 @@ export const App: React.FC = () => {
                 >
                   {bootstrap.catalogue.map((c) => {
                     const takenElsewhere =
-                      (plan.candidate?.id === c.id) ||
+                      plan.candidate?.id === c.id ||
                       plan.existing.some((other, j) => j !== idx && other.id === c.id);
                     return (
                       <option key={c.id} value={c.id} disabled={takenElsewhere}>
-                        {c.name} ({c.exposure_summary})
+                        {c.short_label} ({c.id}) — {c.exposure_summary}
                       </option>
                     );
                   })}
                 </select>
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className="btn-icon"
                   aria-label={`Remove existing strategy ${sl.id}`}
+                  title="Remove strategy"
                   onClick={() =>
                     updatePlan((p) => {
                       p.existing.splice(idx, 1);
@@ -570,13 +613,13 @@ export const App: React.FC = () => {
                     })
                   }
                 >
-                  Remove
+                  <TrashIcon />
                 </button>
               </div>
               <div className="sleeve-controls">
                 <div>
                   <label className="field-label" htmlFor={`ex-alloc-${idx}`}>
-                    Allocation (₹)
+                    Allocation ({formatInr(sl.allocation_inr)})
                   </label>
                   <input
                     id={`ex-alloc-${idx}`}
@@ -618,8 +661,8 @@ export const App: React.FC = () => {
           ))}
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '8px 0 6px' }}>
-            <span className="field-label" style={{ margin: 0 }}>
-              Candidate strategy to add
+            <span className="field-label" style={{ margin: 0, color: 'var(--blue)' }}>
+              Proposed candidate to add
             </span>
             {!plan.candidate && usedIds.size < 5 && (
               <button
@@ -658,23 +701,25 @@ export const App: React.FC = () => {
                     const taken = plan.existing.some((ex) => ex.id === c.id);
                     return (
                       <option key={c.id} value={c.id} disabled={taken}>
-                        {c.name} ({c.exposure_summary})
+                        {c.short_label} ({c.id}) — {c.exposure_summary}
                       </option>
                     );
                   })}
                 </select>
                 <button
                   type="button"
-                  className="btn btn-sm"
+                  className="btn-icon"
+                  aria-label="Remove candidate strategy"
+                  title="Remove candidate"
                   onClick={() => updatePlan((p) => ({ ...p, candidate: null }))}
                 >
-                  Remove
+                  <TrashIcon />
                 </button>
               </div>
               <div className="sleeve-controls">
                 <div>
                   <label className="field-label" htmlFor="cand-alloc">
-                    Allocation (₹)
+                    Allocation ({formatInr(plan.candidate.allocation_inr)})
                   </label>
                   <input
                     id="cand-alloc"
@@ -721,34 +766,26 @@ export const App: React.FC = () => {
           )}
 
           <div className="summary-strip">
-            <span>
-              Allocated: <strong className="num">{formatInr(allocatedInr)}</strong>
-            </span>
-            <span>
-              Idle cash: <strong className="num">{formatInr(idleInr)}</strong>
-            </span>
-            <span title="If every stop hit its starting threshold together (sanity check only, not a risk bound)">
-              Nominal stop sum: <strong className="num">{formatInr(nominalStopInr)}</strong>
+            <span>Allocated: <strong className="num">{formatInr(allocatedInr)}</strong></span>
+            <span>Idle cash: <strong className="num">{formatInr(idleInr)}</strong></span>
+            <span title="Sanity check only: sum of allocation × stop %">
+              Nominal stops: <strong className="num">{formatInr(nominalStopInr)}</strong>
             </span>
           </div>
 
           {localErrors.map((err, i) => (
-            <div key={i} className="error-inline">
-              {err}
-            </div>
+            <div key={i} className="error-inline">{err}</div>
           ))}
 
-          {/* Scenario & Modelled Stop Behaviour */}
-          <details style={{ marginTop: 10 }} open>
-            <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: '0.86rem' }}>
-              Crash path &amp; modelled stop behaviour
+          {/* Collapsible Advanced Simulation Settings */}
+          <details style={{ marginTop: 10 }}>
+            <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: '0.84rem', color: 'var(--ink-navy)' }}>
+              Advanced simulation settings ({plan.scenario.kind === 'historical' ? 'Historical' : 'Custom'} · +{plan.scenario.iv_add_points} IV · {plan.scenario.extra_drag_pct_of_capital}% drag)
             </summary>
             <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div className="field-grid-2" style={{ marginBottom: 0 }}>
                 <div>
-                  <label htmlFor="scenario-kind" className="field-label">
-                    Path source
-                  </label>
+                  <label htmlFor="scenario-kind" className="field-label">Path source</label>
                   <select
                     id="scenario-kind"
                     className="select"
@@ -767,9 +804,7 @@ export const App: React.FC = () => {
 
                 {plan.scenario.kind === 'historical' ? (
                   <div>
-                    <label htmlFor="event-select" className="field-label">
-                      Historical event
-                    </label>
+                    <label htmlFor="event-select" className="field-label">Historical event</label>
                     <select
                       id="event-select"
                       className="select"
@@ -790,9 +825,7 @@ export const App: React.FC = () => {
                   </div>
                 ) : (
                   <div>
-                    <label htmlFor="custom-shape" className="field-label">
-                      Synthetic shape
-                    </label>
+                    <label htmlFor="custom-shape" className="field-label">Synthetic shape</label>
                     <select
                       id="custom-shape"
                       className="select"
@@ -814,9 +847,7 @@ export const App: React.FC = () => {
               {plan.scenario.kind === 'custom' && (
                 <div className="field-grid-2" style={{ marginBottom: 0 }}>
                   <div>
-                    <label htmlFor="custom-btc" className="field-label">
-                      BTC shock (%)
-                    </label>
+                    <label htmlFor="custom-btc" className="field-label">BTC shock (%)</label>
                     <input
                       id="custom-btc"
                       type="number"
@@ -836,9 +867,7 @@ export const App: React.FC = () => {
                     />
                   </div>
                   <div>
-                    <label htmlFor="custom-eth" className="field-label">
-                      ETH shock (%)
-                    </label>
+                    <label htmlFor="custom-eth" className="field-label">ETH shock (%)</label>
                     <input
                       id="custom-eth"
                       type="number"
@@ -882,9 +911,7 @@ export const App: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label htmlFor="stop-basis" className="field-label">
-                    Stop basis
-                  </label>
+                  <label htmlFor="stop-basis" className="field-label">Stop basis</label>
                   <select
                     id="stop-basis"
                     className="select"
@@ -904,9 +931,7 @@ export const App: React.FC = () => {
 
               <div className="field-grid-2" style={{ marginBottom: 0 }}>
                 <div>
-                  <label htmlFor="delay-bars" className="field-label">
-                    Exit delay
-                  </label>
+                  <label htmlFor="delay-bars" className="field-label">Exit delay</label>
                   <select
                     id="delay-bars"
                     className="select"
@@ -924,9 +949,7 @@ export const App: React.FC = () => {
                   </select>
                 </div>
                 <div>
-                  <label htmlFor="drag-pct" className="field-label">
-                    Extra execution drag
-                  </label>
+                  <label htmlFor="drag-pct" className="field-label">Extra execution drag</label>
                   <select
                     id="drag-pct"
                     className="select"
@@ -961,14 +984,22 @@ export const App: React.FC = () => {
               </h2>
               {analysis && (
                 <div className="muted">
-                  {analysis.paths.scenario_title} · As of {formatIst(analysis.as_of_utc)} ({analysis.compute_ms} ms)
+                  {analysis.paths.scenario_title} · As of {formatIst(analysis.as_of_utc)}
                 </div>
               )}
             </div>
             {analysis && (
-              <button type="button" className="btn btn-sm" onClick={() => openEvidence('legs')}>
-                Why? (Fingerprints &amp; legs)
-              </button>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button type="button" className="btn btn-sm" onClick={() => openEvidence('legs')}>
+                  Why?
+                </button>
+                <button type="button" className="btn btn-sm" onClick={() => openEvidence('ml')}>
+                  AI &amp; ML
+                </button>
+                <button type="button" className="btn btn-sm" onClick={() => openEvidence('es99')}>
+                  Monte Carlo ES99
+                </button>
+              </div>
             )}
           </div>
 
@@ -984,16 +1015,21 @@ export const App: React.FC = () => {
 
               <div className={`hero-outcome ${heroToneClass}`}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-                  <strong style={{ fontSize: '1.05rem' }}>
+                  <strong style={{ fontSize: '1.04rem' }}>
                     {analysis.evidence_status !== 'ok'
-                      ? 'Not enough evidence'
+                      ? 'Not enough evidence to pass entry'
                       : combined.breaches_budget
                       ? `Exceeds ₹${analysis.request.budget_inr.toLocaleString('en-IN')} limit by ${formatPaise(-combined.headroom_paise)}`
                       : combined.on_exact_limit
                       ? 'Exactly on your loss limit'
-                      : `Within limit (${formatPaise(combined.headroom_paise)} headroom)`}
+                      : isNearLimit
+                      ? `Near limit (${formatPaise(combined.headroom_paise)} headroom left)`
+                      : `Within budget (${formatPaise(combined.headroom_paise)} headroom)`}
                   </strong>
-                  <span className="pill">{analysis.risk_level}</span>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <span className={`pill ${compliancePill.cls}`}>{compliancePill.label}</span>
+                    <span className="pill">Severity: {analysis.risk_level}</span>
+                  </div>
                 </div>
 
                 <div className="hero-numbers">
@@ -1004,16 +1040,35 @@ export const App: React.FC = () => {
                     </div>
                   </div>
                   <div>
-                    <div className="metric-label">Your loss limit</div>
+                    <div className="metric-label">Your loss budget</div>
                     <div className="metric-val">{formatInr(analysis.request.budget_inr)}</div>
                   </div>
                   <div>
-                    <div className="metric-label">No-stop worst loss</div>
-                    <div className="metric-val">{formatPaise(combined.no_stop_loss_paise)}</div>
+                    <div className="metric-label">Candidate adds (marginal)</div>
+                    <div className="metric-val" style={{ color: analysis.marginal_loss_paise > 0 ? 'var(--red)' : 'var(--green)' }}>
+                      {analysis.request.candidate ? formatPaise(analysis.marginal_loss_paise, true) : '—'}
+                    </div>
                   </div>
                 </div>
 
-                <div className="riskometer-bar" aria-label={`Riskometer level ${analysis.risk_level}`}>
+                {/* Dynamic Loss-Budget Utilization Meter */}
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', fontWeight: 600 }}>
+                    <span>Loss budget utilization</span>
+                    <span className="num">{utilPct.toFixed(1)}% of {formatInr(analysis.request.budget_inr)}</span>
+                  </div>
+                  <div className="util-track" role="progressbar" aria-valuenow={Math.min(100, Math.round(utilPct))} aria-valuemin={0} aria-valuemax={100}>
+                    <div
+                      className="util-fill"
+                      style={{
+                        width: `${Math.min(100, Math.max(0, utilPct))}%`,
+                        background: utilColor,
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="riskometer-bar" aria-label={`Riskometer severity ${analysis.risk_level}`}>
                   {(['Low', 'Moderate', 'Elevated', 'High', 'Very high'] as const).map((lvl) => {
                     const isActive = analysis.risk_level === lvl;
                     const cls = isActive ? `active-${lvl.split(' ')[0]}` : '';
@@ -1025,23 +1080,59 @@ export const App: React.FC = () => {
                   })}
                 </div>
 
-                <p style={{ margin: '6px 0 0', fontSize: '0.88rem' }}>
+                <p style={{ margin: '6px 0 0', fontSize: '0.86rem' }}>
                   {analysis.explanation_facts.driver_sentence}
                 </p>
-                <div className="muted" style={{ marginTop: 4 }}>
-                  Actual losses can exceed these scenarios.
+                <div className="muted" style={{ marginTop: 3 }}>
+                  No-stop worst loss: <strong className="num">{formatPaise(combined.no_stop_loss_paise)}</strong> · Actual losses can exceed these scenarios.
                 </div>
               </div>
 
               {analysis.reasons.length > 0 && (
                 <div className="banner banner-amber" style={{ marginBottom: 8 }}>
-                  <span>
-                    <strong>Evidence notes:</strong> {analysis.reasons.join(' · ')}
-                  </span>
+                  <span><strong>Evidence notes:</strong> {analysis.reasons.join(' · ')}</span>
                 </div>
               )}
 
-              <div className="table-wrap" style={{ marginBottom: 10 }}>
+              {/* Compact Before-vs-After & Strategy Loss Contribution Visual */}
+              <div className="mini-bars-grid">
+                <div className="mini-bar-card">
+                  <strong style={{ fontSize: '0.78rem' }}>Before vs. Combined Loss</strong>
+                  {[
+                    { label: 'Before (A+B)', val: beforeLossP, color: '#64748b' },
+                    { label: 'Combined', val: combLossP, color: combined.breaches_budget ? '#dc2626' : '#1d4ed8' },
+                    { label: 'Loss Budget', val: budgetPaise, color: '#0f1e36' },
+                  ].map((b) => (
+                    <div key={b.label} className="hbar-row">
+                      <span>{b.label}</span>
+                      <div className="hbar-bg">
+                        <div className="hbar-fg" style={{ width: `${Math.min(100, Math.round((b.val / maxBarRef) * 100))}%`, background: b.color }} />
+                      </div>
+                      <span className="num" style={{ textAlign: 'right' }}>{formatPaise(b.val)}</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="mini-bar-card">
+                  <strong style={{ fontSize: '0.78rem' }}>Trough Loss Contributions</strong>
+                  {analysis.per_sleeve.map((s) => {
+                    const p = s.stressed_series_paise[worstIdx] ?? 0;
+                    const wPct = Math.min(100, Math.round((Math.abs(p) / maxContribAbs) * 100));
+                    return (
+                      <div key={s.strategy_id} className="hbar-row">
+                        <span>{catalogById[s.strategy_id]?.short_label ?? s.strategy_id}</span>
+                        <div className="hbar-bg">
+                          <div className="hbar-fg" style={{ width: `${wPct}%`, background: p < 0 ? '#dc2626' : '#16a34a' }} />
+                        </div>
+                        <span className="num" style={{ textAlign: 'right', color: p < 0 ? 'var(--red)' : 'var(--green)' }}>
+                          {formatPaise(p, true)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="table-wrap">
                 <table className="data-table">
                   <thead>
                     <tr>
@@ -1049,12 +1140,12 @@ export const App: React.FC = () => {
                       <th className="num">Allocated</th>
                       <th className="num">Stressed loss</th>
                       <th className="num">No-stop loss</th>
-                      <th className="num">Co-losing at trough</th>
+                      <th className="num">Losing at trough</th>
                     </tr>
                   </thead>
                   <tbody>
                     <tr>
-                      <td>Before candidate (existing)</td>
+                      <td>Existing portfolio (before)</td>
                       <td className="num">{formatInr(analysis.before.allocated_inr)}</td>
                       <td className="num">{formatPaise(analysis.before.stressed_loss_paise)}</td>
                       <td className="num">{formatPaise(analysis.before.no_stop_loss_paise)}</td>
@@ -1078,23 +1169,6 @@ export const App: React.FC = () => {
                     </tr>
                   </tbody>
                 </table>
-              </div>
-
-              {/* Fingerprint summary chips */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {analysis.fingerprints.map((fp) => (
-                  <div
-                    key={fp.strategy_id}
-                    style={{
-                      padding: '6px 9px',
-                      background: 'var(--bg-subtle)',
-                      borderRadius: 6,
-                      fontSize: '0.82rem',
-                    }}
-                  >
-                    <strong>{fp.strategy_name}:</strong> {fp.classification_label} — {fp.plain_english}
-                  </div>
-                ))}
               </div>
             </div>
           )}
@@ -1125,7 +1199,10 @@ export const App: React.FC = () => {
             }
             onApplyPriyaSecondPlan={() => {
               const second = bootstrap.presets.find((x) => x.id === 'priya_second_plan');
-              if (second) updatePlan(() => clonePlan(second.plan));
+              if (second) {
+                setSelectedPresetId(second.id);
+                updatePlan(() => clonePlan(second.plan));
+              }
             }}
             canUndo={undoStack.length > 0}
             onUndo={() => {
@@ -1153,7 +1230,7 @@ export const App: React.FC = () => {
       {analysis && combined && (
         <div className="mobile-sticky-bar">
           <div style={{ fontSize: '0.8rem' }}>
-            <strong>{formatPaise(combined.stressed_loss_paise)}</strong> vs {formatInr(analysis.request.budget_inr)} ({analysis.risk_level})
+            <strong>{formatPaise(combined.stressed_loss_paise)}</strong> vs {formatInr(analysis.request.budget_inr)} ({compliancePill.label})
           </div>
           <button type="button" className="btn btn-primary btn-sm" onClick={() => void executeAnalyze(plan)}>
             {analyzing ? 'Updating…' : 'Recalculate'}
@@ -1170,6 +1247,7 @@ export const App: React.FC = () => {
         guard={guard}
         baselineLossPaise={baselineLossPaise}
         baselineBudgetInr={baselineBudgetInr}
+        csrfToken={csrfRef.current}
       />
     </div>
   );

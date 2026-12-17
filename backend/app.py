@@ -71,6 +71,7 @@ class PaperAttemptRequest(BaseModel):
 
 class Es99Request(BaseModel):
     analysis_id: str
+    num_paths: int = Field(default=2000, ge=2000, le=10000)
     jump_pct: float = Field(default=-10.0, ge=-50.0, le=50.0)
     jump_prob: float = Field(default=0.05, ge=0.0, le=1.0)
 
@@ -689,6 +690,7 @@ def create_app(
                 hourly_eth=hourly_eth,
                 scenario=record.request.scenario,
                 inr_per_usd=cfg.xray_inr_per_usd,
+                num_paths=body.num_paths,
                 jump_pct=body.jump_pct,
                 jump_prob=body.jump_prob,
             )
@@ -1034,6 +1036,13 @@ def create_app(
     dist_dir = PROJECT_ROOT / "frontend" / "dist"
     if (dist_dir / "assets").is_dir():
         fastapi_app.mount("/assets", StaticFiles(directory=str(dist_dir / "assets")), name="assets")
+
+    @fastapi_app.get("/favicon.svg")
+    async def serve_favicon() -> Response:
+        fav = dist_dir / "favicon.svg"
+        if fav.is_file():
+            return FileResponse(str(fav), media_type="image/svg+xml")
+        raise HTTPException(status_code=404, detail="Favicon not found")
 
     @fastapi_app.get("/")
     async def serve_index() -> Response:

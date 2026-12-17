@@ -137,21 +137,40 @@ def compute_block_bootstrap_es99(
     es99_inr = float(np.mean(sorted_losses[:tail_n]))
     median_inr = float(np.median(losses))
     worst_inr = float(sorted_losses[0])
+    tail_cutoff_inr = float(sorted_losses[tail_n - 1])
+
+    # Build 20-bin histogram of actual simulated losses with worst 1% tail flagged
+    max_loss_hist = max(1.0, worst_inr)
+    counts, edges = np.histogram(losses, bins=20, range=(0.0, max_loss_hist))
+    histogram = [
+        {
+            "bin_start_paise": to_paise(float(edges[i])),
+            "bin_end_paise": to_paise(float(edges[i + 1])),
+            "count": int(counts[i]),
+            "is_tail_1pct": float(edges[i + 1]) >= tail_cutoff_inr and int(counts[i]) > 0,
+        }
+        for i in range(len(counts))
+    ]
 
     return {
         "available": True,
         "num_paths": num_paths,
         "distinct_blocks": len(valid_starts),
         "bar_interval": "1h",
+        "historical_start_utc": hourly_btc[0].time_utc.isoformat(),
+        "historical_end_utc": hourly_btc[n_bars - 1].time_utc.isoformat(),
         "seed": seed,
         "jump_pct": jump_pct,
         "jump_prob": jump_prob,
         "es99_loss_paise": to_paise(es99_inr),
         "median_loss_paise": to_paise(median_inr),
         "worst_path_loss_paise": to_paise(worst_inr),
+        "tail_cutoff_paise": to_paise(tail_cutoff_inr),
+        "tail_path_count": tail_n,
+        "histogram": histogram,
         "compute_ms": round((time.perf_counter() - t0) * 1000.0, 2),
         "note": (
-            f"Exploratory 2,000-path paired 2-hour block bootstrap from {len(valid_starts)} verified 1h blocks "
+            f"Exploratory {num_paths:,}-path paired 2-hour block bootstrap from {len(valid_starts)} verified 1h blocks "
             f"(seed={seed}, common {jump_pct:+.0f}% jump at {jump_prob*100:.0f}% prob). "
             "Resampling does not create new independent crash evidence and is kept separate from the historical gate."
         ),

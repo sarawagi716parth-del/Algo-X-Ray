@@ -328,13 +328,26 @@ export interface AnalysisResponse {
     seed: number;
     train_date_range: string;
     test_date_range: string;
+    train_last_bar_utc?: string;
+    test_first_bar_utc?: string;
+    chronological_gap_seconds?: number;
     held_out_parameter_families: string;
+    features_used: string[];
+    excluded_from_features: string[];
     train_samples: number;
     test_samples: number;
     macro_f1: number;
     accuracy: number;
     confusion_matrix: number[][];
     per_class_support: Record<string, number>;
+    per_class_metrics?: {
+      class_name: string;
+      precision: number;
+      recall: number;
+      f1: number;
+      support: number;
+    }[];
+    calibration_note?: string;
     baselines: {
       logistic_regression_macro_f1: number;
       majority_dummy_macro_f1: number;
@@ -345,7 +358,16 @@ export interface AnalysisResponse {
       inference_latency_ms_per_sample: number;
       peak_memory_mb: number;
     };
-    failure_cases: Record<string, unknown>[];
+    failure_cases: {
+      archetype?: string;
+      fwd?: number;
+      exp_d?: number;
+      iv?: number;
+      off?: number;
+      true_label?: string;
+      pred_label?: string;
+      confidence?: number;
+    }[];
     abstention_rule: string;
   } | null;
   es99: {
@@ -353,12 +375,22 @@ export interface AnalysisResponse {
     num_paths?: number;
     distinct_blocks?: number;
     bar_interval?: string;
+    historical_start_utc?: string;
+    historical_end_utc?: string;
     seed?: number;
     jump_pct?: number;
     jump_prob?: number;
     es99_loss_paise?: number;
     median_loss_paise?: number;
     worst_path_loss_paise?: number;
+    tail_cutoff_paise?: number;
+    tail_path_count?: number;
+    histogram?: {
+      bin_start_paise: number;
+      bin_end_paise: number;
+      count: number;
+      is_tail_1pct: boolean;
+    }[];
     compute_ms?: number;
     note?: string;
     reason?: string;

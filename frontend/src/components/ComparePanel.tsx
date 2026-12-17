@@ -14,6 +14,12 @@ interface ComparePanelProps {
   onUndo: () => void;
 }
 
+function pctDiffLabel(deltaPaise: number, basePaise: number): string {
+  if (basePaise <= 0) return '—';
+  const pct = (deltaPaise / basePaise) * 100;
+  return `${pct >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(1)}%`;
+}
+
 export const ComparePanel: React.FC<ComparePanelProps> = ({
   analysis,
   comparison,
@@ -36,15 +42,17 @@ export const ComparePanel: React.FC<ComparePanelProps> = ({
     swaps[0] ??
     null;
 
+  const curLossP = analysis.combined.stressed_loss_paise;
+
   return (
     <section className="card" aria-labelledby="compare-heading">
       <div className="card-header">
         <div>
           <h2 id="compare-heading" className="card-title">
-            Compare plans &amp; alternatives
+            Compare alternative strategies &amp; sizing
           </h2>
           <div className="muted">
-            Pinned snapshot {analysis.snapshot_id} · same capital &amp; scenario ({analysis.paths.scenario_title})
+            Pinned snapshot {analysis.snapshot_id} · Single scenario only; lower loss here does not imply universal safety
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -61,7 +69,7 @@ export const ComparePanel: React.FC<ComparePanelProps> = ({
           </button>
           {canUndo && (
             <button type="button" className="btn btn-sm" onClick={onUndo}>
-              Undo last change
+              Undo change
             </button>
           )}
         </div>
@@ -69,23 +77,26 @@ export const ComparePanel: React.FC<ComparePanelProps> = ({
 
       {!hasCandidate && (
         <p className="muted">
-          Add a candidate strategy with a positive allocation above to evaluate equal-capital swaps or resizing.
+          Add a candidate strategy with a positive allocation above to evaluate equal-capital substitutions or resizing.
         </p>
       )}
 
       {comparison && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 14, marginTop: 8 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: 14, marginTop: 8 }}>
           <div>
-            <h3 style={{ fontSize: '0.9rem', margin: '0 0 8px' }}>
-              Swap candidate at equal allocation ({formatInr(analysis.request.candidate?.allocation_inr ?? 0)})
-            </h3>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <h3 style={{ fontSize: '0.88rem', margin: 0 }}>
+                Equal-capital swap ({formatInr(analysis.request.candidate?.allocation_inr ?? 0)} candidate)
+              </h3>
+              <span className="pill pill-blue">Same invested capital</span>
+            </div>
             <div className="table-wrap">
               <table className="data-table">
                 <thead>
                   <tr>
                     <th>Candidate</th>
                     <th className="num">Combined loss</th>
-                    <th className="num">Marginal</th>
+                    <th className="num">Diff vs current</th>
                     <th>Rating</th>
                     <th>Action</th>
                   </tr>
@@ -93,6 +104,7 @@ export const ComparePanel: React.FC<ComparePanelProps> = ({
                 <tbody>
                   {swaps.map((sw) => {
                     const isCurrent = sw.strategy_id === analysis.request.candidate?.id;
+                    const delta = sw.loss_delta_vs_current_paise;
                     return (
                       <tr
                         key={sw.strategy_id}
@@ -102,7 +114,7 @@ export const ComparePanel: React.FC<ComparePanelProps> = ({
                           <button
                             type="button"
                             className="btn btn-sm"
-                            style={{ padding: '2px 6px', fontWeight: 600 }}
+                            style={{ padding: '2px 7px', fontWeight: 600 }}
                             onClick={() => setSelectedSwapId(sw.strategy_id)}
                           >
                             {sw.strategy_name.replace('Reference strategy · ', '')}
@@ -111,12 +123,24 @@ export const ComparePanel: React.FC<ComparePanelProps> = ({
                           {sw.reason && <div className="error-inline">{sw.reason}</div>}
                         </td>
                         <td className="num">{sw.status === 'ok' ? formatPaise(sw.combined_stressed_loss_paise) : '—'}</td>
-                        <td className="num">{sw.status === 'ok' ? formatPaise(sw.marginal_loss_paise, true) : '—'}</td>
+                        <td
+                          className="num"
+                          style={{
+                            color: delta < 0 ? 'var(--green)' : delta > 0 ? 'var(--red)' : 'inherit',
+                            fontWeight: 600,
+                          }}
+                        >
+                          {sw.status !== 'ok'
+                            ? '—'
+                            : isCurrent
+                            ? 'Baseline'
+                            : `${formatPaise(delta, true)} (${pctDiffLabel(delta, curLossP)})`}
+                        </td>
                         <td>{sw.risk_level}</td>
                         <td>
                           <button
                             type="button"
-                            className="btn btn-sm"
+                            className="btn btn-sm btn-primary"
                             disabled={isCurrent || sw.status !== 'ok'}
                             onClick={() => onApplyCandidateSwap(sw.strategy_id)}
                           >
@@ -132,7 +156,11 @@ export const ComparePanel: React.FC<ComparePanelProps> = ({
           </div>
 
           <div>
-            <h3 style={{ fontSize: '0.9rem', margin: '0 0 8px' }}>Side-by-side &amp; ₹1,000 resize search</h3>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <h3 style={{ fontSize: '0.88rem', margin: 0 }}>Side-by-side &amp; ₹1,000 resize search</h3>
+              <span className="pill pill-subtle">Capital allocation vs cash release</span>
+            </div>
+
             {chosenSwap && (
               <div className="table-wrap" style={{ marginBottom: 10 }}>
                 <table className="data-table">
@@ -159,6 +187,14 @@ export const ComparePanel: React.FC<ComparePanelProps> = ({
                       <td className="num">{formatPaise(chosenSwap.combined_stressed_loss_paise)}</td>
                     </tr>
                     <tr>
+                      <td>Change vs current</td>
+                      <td className="num">—</td>
+                      <td className="num">
+                        {formatPaise(chosenSwap.loss_delta_vs_current_paise, true)} (
+                        {pctDiffLabel(chosenSwap.loss_delta_vs_current_paise, curLossP)})
+                      </td>
+                    </tr>
+                    <tr>
                       <td>Headroom vs budget</td>
                       <td className="num">{formatPaise(analysis.combined.headroom_paise, true)}</td>
                       <td className="num">{formatPaise(chosenSwap.headroom_paise, true)}</td>
@@ -174,9 +210,9 @@ export const ComparePanel: React.FC<ComparePanelProps> = ({
             )}
 
             {resize && (
-              <div className="banner banner-blue" style={{ marginBottom: 0 }}>
+              <div className="banner banner-amber" style={{ marginBottom: 0 }}>
                 <div>
-                  <strong>Resize candidate:</strong> {resize.note}
+                  <strong>Reduce invested capital (cash release):</strong> {resize.note}
                 </div>
                 {resize.max_within_budget_inr !== null &&
                   resize.max_within_budget_inr !== analysis.request.candidate?.allocation_inr && (

@@ -64,12 +64,19 @@ export const EntryGuardPanel: React.FC<EntryGuardPanelProps> = ({
     }
   };
 
-  const statusBadgeClass =
-    status === 'armed'
-      ? 'pill-live'
-      : status === 'paused_breach' || status.startsWith('suspended')
-      ? 'pill-bad'
-      : 'pill-warn';
+  const statusMeta: Record<string, { label: string; cls: string }> = {
+    preview_only: { label: 'PREVIEW ONLY', cls: 'pill-warn' },
+    armed: { label: 'ARMED · WATCHING', cls: 'pill-live' },
+    paused_breach: { label: 'PAUSED · BREACH', cls: 'pill-bad' },
+    consumed: { label: 'ACCEPTED (ONE-USE CONSUMED)', cls: 'pill-blue' },
+    revoked: { label: 'REVOKED', cls: 'pill-warn' },
+    expired: { label: 'EXPIRED', cls: 'pill-warn' },
+    invalidated_plan_changed: { label: 'INVALIDATED (PLAN CHANGED)', cls: 'pill-warn' },
+  };
+  const badgeInfo = statusMeta[status] ?? {
+    label: status.replaceAll('_', ' ').toUpperCase(),
+    cls: status.startsWith('suspended') ? 'pill-bad' : 'pill-warn',
+  };
 
   return (
     <section className="card" aria-labelledby="guard-heading">
@@ -79,33 +86,33 @@ export const EntryGuardPanel: React.FC<EntryGuardPanelProps> = ({
             Pre-entry guard &amp; paper order gate
           </h2>
           <div className="muted">
-            Local server gate only · never sends live orders, cancels orders, or touches Delta Marketplace
+            Server-side risk gate for candidate paper entries · Real exchange trading is permanently disabled
           </div>
         </div>
-        <span className={`pill ${statusBadgeClass}`}>
-          Guard: {status.replaceAll('_', ' ').toUpperCase()}
+        <span className={`pill ${badgeInfo.cls}`}>
+          <span className="status-dot" />
+          Guard: {badgeInfo.label}
         </span>
       </div>
 
       <div className="summary-strip" style={{ marginBottom: 10 }}>
         <span>
-          <strong>Scope:</strong>{' '}
+          <strong>Candidate scope:</strong>{' '}
           {hasCandidate
             ? `${analysis.decision_preview.candidate_name} (${formatInr(analysis.decision_preview.candidate_allocation_inr)})`
-            : 'No candidate allocation (existing-only plan)'}
+            : 'None (existing-only plan)'}
         </span>
         <span>
-          <strong>Budget limit:</strong> {formatInr(analysis.request.budget_inr)} ·{' '}
-          <strong>Stressed loss:</strong> {formatPaise(analysis.combined.stressed_loss_paise)}
+          <strong>Budget vs Loss:</strong> {formatInr(analysis.request.budget_inr)} vs {formatPaise(analysis.combined.stressed_loss_paise)}
         </span>
         <span>
           <strong>Paper queue:</strong> <span className="num">{guard?.queue_count ?? 0}</span> ·{' '}
-          <strong>Exchange orders sent: 0</strong>
+          <strong>Exchange orders sent:</strong> <span className="num">0</span>
         </span>
       </div>
 
-      <p style={{ margin: '0 0 10px', fontSize: '0.88rem' }}>
-        <strong>Preview:</strong> {analysis.decision_preview.preview_reason}
+      <p style={{ margin: '0 0 10px', fontSize: '0.86rem' }}>
+        <strong>Rule check:</strong> {analysis.decision_preview.preview_reason}
       </p>
 
       {isOutdated && (
@@ -117,7 +124,7 @@ export const EntryGuardPanel: React.FC<EntryGuardPanelProps> = ({
       {errorMsg && <div className="error-inline">{errorMsg}</div>}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 8 }}>
-        <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: '0.85rem', cursor: 'pointer' }}>
+        <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: '0.84rem', cursor: 'pointer' }}>
           <input
             type="checkbox"
             checked={consentChecked}
@@ -125,10 +132,9 @@ export const EntryGuardPanel: React.FC<EntryGuardPanelProps> = ({
             style={{ marginTop: 3 }}
           />
           <span>
-            I have reviewed the candidate legs, {analysis.paths.scenario_title}, stop assumptions (
-            {analysis.request.scenario.stop_basis} basis, {analysis.request.scenario.exit_delay_bars}-bar delay,{' '}
-            {analysis.request.scenario.extra_drag_pct_of_capital}% drag), and ₹{analysis.request.budget_inr.toLocaleString('en-IN')}{' '}
-            loss limit for a 15-minute local paper guard.
+            Approve 15-min local paper guard for <strong>{analysis.decision_preview.candidate_name ?? 'candidate'}</strong> under{' '}
+            {analysis.paths.scenario_title} ({analysis.request.scenario.stop_basis} stops, {analysis.request.scenario.exit_delay_bars}-bar delay,{' '}
+            {analysis.request.scenario.extra_drag_pct_of_capital}% drag) against a <strong>{formatInr(analysis.request.budget_inr)}</strong> loss limit.
           </span>
         </label>
 
@@ -180,7 +186,7 @@ export const EntryGuardPanel: React.FC<EntryGuardPanelProps> = ({
 
       {lastReceipt && (
         <div
-          className={`banner ${lastReceipt.accepted ? 'banner-blue' : 'banner-red'}`}
+          className={`banner ${lastReceipt.accepted ? 'banner-green' : 'banner-red'}`}
           style={{ marginTop: 10, marginBottom: 0 }}
         >
           <div>
@@ -190,8 +196,8 @@ export const EntryGuardPanel: React.FC<EntryGuardPanelProps> = ({
             </strong>
             <div>{lastReceipt.message}</div>
             <div className="muted" style={{ color: 'inherit' }}>
-              Queue count: {lastReceipt.queue_count_before} → {lastReceipt.queue_count_after} ·{' '}
-              <strong>No exchange order sent (Exchange orders sent = {lastReceipt.exchange_orders_sent})</strong> ·{' '}
+              Paper queue count: {lastReceipt.queue_count_before} → {lastReceipt.queue_count_after} ·{' '}
+              <strong>Exchange orders sent = {lastReceipt.exchange_orders_sent}</strong> ·{' '}
               Audit UUID: {lastReceipt.audit_event.event_id}
             </div>
           </div>
@@ -201,7 +207,7 @@ export const EntryGuardPanel: React.FC<EntryGuardPanelProps> = ({
       {showAudit && guard && (
         <div style={{ marginTop: 12 }}>
           <h3 style={{ fontSize: '0.88rem', margin: '0 0 6px' }}>
-            Local Paper Queue ({guard.queue_count}) · Exchange orders sent = 0
+            Local Paper Queue ({guard.queue_count}) · Exchange Orders Sent: 0
           </h3>
           {guard.paper_queue.length > 0 ? (
             <div className="table-wrap" style={{ marginBottom: 10 }}>
