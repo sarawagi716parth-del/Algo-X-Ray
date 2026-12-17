@@ -215,6 +215,8 @@ def test_compare_swap_and_resize_grid(tmp_path: Path):
             json={"analysis_id": r["analysis_id"], "mode": "both", "step_inr": 1000},
             headers=headers,
         ).json()
+        assert comp["analysis_id"] == r["analysis_id"]
+        assert comp["snapshot_id"] == r["snapshot_id"]
         assert len(comp["swaps"]) == 3  # C, D, E (A and B are in existing)
         pts = comp["resize"]["tested_points"]
         allocs = [p["allocation_inr"] for p in pts]

@@ -25,6 +25,11 @@ export const EntryGuardPanel: React.FC<EntryGuardPanelProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showAudit, setShowAudit] = useState(false);
 
+  React.useEffect(() => {
+    setLastReceipt(null);
+    setErrorMsg(null);
+  }, [analysis.analysis_id]);
+
   const policy = guard?.policy ?? null;
   const isPolicyForCurrent = policy !== null && policy.analysis_id === analysis.analysis_id;
   const status = isPolicyForCurrent ? policy.status : guard?.status ?? 'preview_only';
@@ -65,13 +70,13 @@ export const EntryGuardPanel: React.FC<EntryGuardPanelProps> = ({
   };
 
   const statusMeta: Record<string, { label: string; cls: string }> = {
-    preview_only: { label: 'PREVIEW ONLY', cls: 'pill-warn' },
-    armed: { label: 'ARMED · WATCHING', cls: 'pill-live' },
-    paused_breach: { label: 'PAUSED · BREACH', cls: 'pill-bad' },
-    consumed: { label: 'ACCEPTED (ONE-USE CONSUMED)', cls: 'pill-blue' },
-    revoked: { label: 'REVOKED', cls: 'pill-warn' },
-    expired: { label: 'EXPIRED', cls: 'pill-warn' },
-    invalidated_plan_changed: { label: 'INVALIDATED (PLAN CHANGED)', cls: 'pill-warn' },
+    preview_only: { label: 'Preview only', cls: 'pill-warn' },
+    armed: { label: 'Watching prices', cls: 'pill-live' },
+    paused_breach: { label: 'Paused · Over budget', cls: 'pill-bad' },
+    consumed: { label: 'Approval used', cls: 'pill-blue' },
+    revoked: { label: 'Revoked', cls: 'pill-warn' },
+    expired: { label: 'Expired', cls: 'pill-warn' },
+    invalidated_plan_changed: { label: 'Plan changed', cls: 'pill-warn' },
   };
   const badgeInfo = statusMeta[status] ?? {
     label: status.replaceAll('_', ' ').toUpperCase(),
@@ -83,7 +88,7 @@ export const EntryGuardPanel: React.FC<EntryGuardPanelProps> = ({
       <div className="card-header">
         <div>
           <h2 id="guard-heading" className="card-title">
-            Pre-entry guard &amp; paper order gate
+            Paper entry guard
           </h2>
           <div className="muted">
             Server-side risk gate for candidate paper entries · Real exchange trading is permanently disabled
@@ -112,7 +117,7 @@ export const EntryGuardPanel: React.FC<EntryGuardPanelProps> = ({
       </div>
 
       <p style={{ margin: '0 0 10px', fontSize: '0.86rem' }}>
-        <strong>Rule check:</strong> {analysis.decision_preview.preview_reason}
+        <strong>Preview only ·</strong> {analysis.decision_preview.preview_reason}
       </p>
 
       {isOutdated && (
@@ -175,11 +180,13 @@ export const EntryGuardPanel: React.FC<EntryGuardPanelProps> = ({
           style={{ marginTop: 10, marginBottom: 0 }}
         >
           <div>
-            <strong>Policy {policy.policy_id}:</strong> {policy.last_status_reason}
+            Guard expires {formatIst(policy.expires_at_utc)}
+            <details><summary>Policy details</summary>{policy.policy_id} · {policy.last_status_reason}
             <div className="muted" style={{ color: 'inherit', opacity: 0.9 }}>
               Pinned legs: {policy.pinned_legs.map((l) => `${l.side} ${l.integer_lots}× ${l.symbol}`).join(' · ')} |
               Last watch: {formatIst(policy.last_evaluated_utc)} | Expires: {formatIst(policy.expires_at_utc)}
             </div>
+            </details>
           </div>
         </div>
       )}
@@ -191,14 +198,13 @@ export const EntryGuardPanel: React.FC<EntryGuardPanelProps> = ({
         >
           <div>
             <strong>
-              {lastReceipt.accepted ? 'ACCEPTED INTO LOCAL PAPER QUEUE' : 'ENTRY BLOCKED SERVER-SIDE'} ·{' '}
-              {lastReceipt.reason_code}
+              {lastReceipt.accepted ? 'ACCEPTED INTO LOCAL PAPER QUEUE' : 'ENTRY BLOCKED SERVER-SIDE'}
             </strong>
             <div>{lastReceipt.message}</div>
             <div className="muted" style={{ color: 'inherit' }}>
               Paper queue count: {lastReceipt.queue_count_before} → {lastReceipt.queue_count_after} ·{' '}
               <strong>Exchange orders sent = {lastReceipt.exchange_orders_sent}</strong> ·{' '}
-              Audit UUID: {lastReceipt.audit_event.event_id}
+              <details><summary>Receipt details</summary>{lastReceipt.reason_code} · {lastReceipt.audit_event.event_id}</details>
             </div>
           </div>
         </div>

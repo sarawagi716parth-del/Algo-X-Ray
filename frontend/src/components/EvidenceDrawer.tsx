@@ -14,6 +14,7 @@ export type EvidenceTab =
   | 'value';
 
 interface EvidenceDrawerProps {
+  pending: boolean;
   open: boolean;
   initialTab: EvidenceTab;
   onClose: () => void;
@@ -43,6 +44,7 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
   guard,
   baselineLossPaise,
   baselineBudgetInr,
+  pending,
   csrfToken,
 }) => {
   const [tab, setTab] = useState<EvidenceTab>(initialTab);
@@ -57,19 +59,27 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
     setTab(initialTab);
   }, [initialTab, open]);
 
-  // Clear custom ES99 override whenever main analysis updates so ES99 reflects new portfolio
-  useEffect(() => {
+  // Analysis IDs resolve to immutable server-owned plans and snapshots.
+  const flight = React.useRef<AbortController | null>(null);
+  React.useLayoutEffect(() => {
     setCustomEs99(null);
+    setEsBusy(false);
     setEsError(null);
-  }, [analysis?.analysis_id]);
+    return () => flight.current?.abort();
+  }, [analysis, pending, jumpPct, jumpProbPct, numPaths]);
 
   useEffect(() => {
     if (!open) return;
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.body.style.overflow = overflow;
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -94,12 +104,12 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
   const excessAfter = Math.max(0, curL - curB);
   const excessReduction = excessBefore - excessAfter;
 
-  const activeEs99 = customEs99 ?? analysis?.es99 ?? null;
+  const activeEs99 = pending ? null : customEs99;
   const capitalInr = analysis?.request.capital_inr ?? 200000;
   const budgetPaise = (analysis?.request.budget_inr ?? 0) * 100;
 
   const runEs99Simulation = async () => {
-    if (!analysis) return;
+    if (!analysis || pending) return;
     if (!Number.isFinite(jumpPct) || jumpPct < -50 || jumpPct > 50) {
       setEsError('Jump size must be between -50% and +50%.');
       return;
@@ -113,10 +123,15 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
       return;
     }
 
+    flight.current?.abort();
+    const controller = new AbortController();
+    flight.current = controller;
+    setCustomEs99(null);
     setEsBusy(true);
     setEsError(null);
     try {
       const res = await fetch('/api/es99', {
+        signal: controller.signal,
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -129,13 +144,17 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
           jump_prob: jumpProbPct / 100,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || `ES99 failed (${res.status})`);
-      setCustomEs99(data as Es99Data);
-    } catch (e) {
-      setEsError(e instanceof Error ? e.message : 'Simulation failed');
+      if (!res.ok) throw new Error();
+      const data: Es99Data = await res.json();
+      if (controller.signal.aborted) return;
+      if (data.available && (data.num_paths !== numPaths || data.jump_pct !== jumpPct ||
+          data.jump_prob !== jumpProbPct / 100 || !Number.isInteger(data.seed) ||
+          !Number.isFinite(data.es99_loss_paise))) throw new Error();
+      setCustomEs99(data);
+    } catch {
+      if (!controller.signal.aborted) setEsError('Simulation failed. Retry or refresh the portfolio.');
     } finally {
-      setEsBusy(false);
+      if (!controller.signal.aborted) setEsBusy(false);
     }
   };
 
@@ -149,7 +168,7 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
             <h2 className="card-title">Evidence, provenance &amp; model audit</h2>
             <div className="muted">Full methodology, ML validation, Monte Carlo ES99, and server audit trail</div>
           </div>
-          <button type="button" className="btn btn-sm" onClick={onClose}>
+          <button type="button" className="btn btn-sm" autoFocus onClick={onClose}>
             Close (Esc)
           </button>
         </div>
@@ -428,7 +447,7 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
             </div>
 
             <div className="card" style={{ marginBottom: 14, background: 'var(--bg-subtle)' }}>
-              <h3 style={{ margin: '0 0 8px', fontSize: '0.9rem' }}>Interactive Block-Bootstrap Parameters (POST /api/es99)</h3>
+              <h3 style={{ margin: '0 0 8px', fontSize: '0.9rem' }}>Simulation settings</h3>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
                 <div>
                   <label htmlFor="es99-jump-pct" className="field-label">Common jump size (%)</label>
@@ -439,8 +458,8 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                     min={-50}
                     max={50}
                     step={1}
-                    value={jumpPct}
-                    onChange={(e) => setJumpPct(Number(e.target.value))}
+                    value={Number.isNaN(jumpPct) ? '' : jumpPct}
+                    onChange={(e) => setJumpPct(e.target.valueAsNumber)}
                   />
                 </div>
                 <div>
@@ -452,8 +471,8 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                     min={0}
                     max={100}
                     step={1}
-                    value={jumpProbPct}
-                    onChange={(e) => setJumpProbPct(Number(e.target.value))}
+                    value={Number.isNaN(jumpProbPct) ? '' : jumpProbPct}
+                    onChange={(e) => setJumpProbPct(e.target.valueAsNumber)}
                   />
                 </div>
                 <div>
@@ -465,8 +484,8 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                     min={2000}
                     max={10000}
                     step={500}
-                    value={numPaths}
-                    onChange={(e) => setNumPaths(Math.round(Number(e.target.value)))}
+                    value={Number.isNaN(numPaths) ? '' : numPaths}
+                    onChange={(e) => setNumPaths(e.target.valueAsNumber)}
                   />
                 </div>
                 <div style={{ display: 'flex', alignItems: 'flex-end' }}>
@@ -474,7 +493,7 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                     type="button"
                     className="btn btn-primary"
                     style={{ width: '100%' }}
-                    disabled={esBusy}
+                    disabled={esBusy || pending}
                     onClick={() => void runEs99Simulation()}
                   >
                     {esBusy ? 'Running…' : 'Run Simulation'}
@@ -489,6 +508,13 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
 
             {activeEs99 && activeEs99.available ? (
               <div>
+                <div className="run-meta">
+                  {activeEs99.jump_pct}% jump · {jumpProbPct}% probability · {activeEs99.num_paths} paths · Seed {activeEs99.seed}
+                  <details><summary>Run details</summary>
+                    Analysis {analysis.analysis_id} · Snapshot {analysis.snapshot_id}
+                    <pre>{JSON.stringify(analysis.request, null, 2)}</pre>
+                  </details>
+                </div>
                 <div className="hero-numbers" style={{ marginBottom: 12 }}>
                   <div className="mini-bar-card">
                     <div className="metric-label">ES99 (Worst 1% Average)</div>
@@ -604,7 +630,7 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
                 </div>
               </div>
             ) : (
-              <p className="muted">{activeEs99?.reason ?? 'ES99 simulation unavailable.'}</p>
+              <p className="muted">{pending ? 'Waiting for a current portfolio analysis.' : esBusy ? 'Simulating…' : activeEs99?.reason ?? 'Run simulation to see ES99 for these settings.'}</p>
             )}
           </div>
         )}

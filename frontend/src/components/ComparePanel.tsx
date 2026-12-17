@@ -52,7 +52,8 @@ export const ComparePanel: React.FC<ComparePanelProps> = ({
             Compare alternative strategies &amp; sizing
           </h2>
           <div className="muted">
-            Pinned snapshot {analysis.snapshot_id} · Single scenario only; lower loss here does not imply universal safety
+            All options use the same prices. A lower loss applies only to this scenario.
+            <details><summary>Snapshot details</summary>{analysis.snapshot_id}</details>
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -62,7 +63,7 @@ export const ComparePanel: React.FC<ComparePanelProps> = ({
             disabled={!hasCandidate || comparing}
             onClick={() => onRunCompare('both')}
           >
-            {comparing ? 'Evaluating…' : 'Swap at equal amount & find smaller size'}
+            {comparing ? 'Evaluating…' : comparison ? 'Recalculate alternatives' : 'Calculate alternatives'}
           </button>
           <button type="button" className="btn btn-sm" onClick={onApplyPriyaSecondPlan}>
             Priya&apos;s second plan (₹70k + ₹60k Trend)
@@ -82,7 +83,7 @@ export const ComparePanel: React.FC<ComparePanelProps> = ({
       )}
 
       {comparison && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: 14, marginTop: 8 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 370px), 1fr))', gap: 14, marginTop: 8 }}>
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
               <h3 style={{ fontSize: '0.88rem', margin: 0 }}>
@@ -91,7 +92,7 @@ export const ComparePanel: React.FC<ComparePanelProps> = ({
               <span className="pill pill-blue">Same invested capital</span>
             </div>
             <div className="table-wrap">
-              <table className="data-table">
+              <table className="data-table swaps">
                 <thead>
                   <tr>
                     <th>Candidate</th>
@@ -157,7 +158,7 @@ export const ComparePanel: React.FC<ComparePanelProps> = ({
 
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-              <h3 style={{ fontSize: '0.88rem', margin: 0 }}>Side-by-side &amp; ₹1,000 resize search</h3>
+              <h3 style={{ fontSize: '0.88rem', margin: 0 }}>Compare and resize in ₹1,000 steps</h3>
               <span className="pill pill-subtle">Capital allocation vs cash release</span>
             </div>
 
@@ -212,7 +213,7 @@ export const ComparePanel: React.FC<ComparePanelProps> = ({
             {resize && (
               <div className="banner banner-amber" style={{ marginBottom: 0 }}>
                 <div>
-                  <strong>Reduce invested capital (cash release):</strong> {resize.note}
+                  <strong>Move part of the investment to cash ·</strong> {resize.note}
                 </div>
                 {resize.max_within_budget_inr !== null &&
                   resize.max_within_budget_inr !== analysis.request.candidate?.allocation_inr && (

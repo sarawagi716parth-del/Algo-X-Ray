@@ -4,6 +4,7 @@ import type { AnalysisResponse, StrategyId } from '../types';
 
 interface ReplayChartProps {
   analysis: AnalysisResponse;
+  active: boolean;
 }
 
 const SLEEVE_COLORS: Record<string, string> = {
@@ -14,7 +15,15 @@ const SLEEVE_COLORS: Record<string, string> = {
   E: '#db2777',
 };
 
-export const ReplayChart: React.FC<ReplayChartProps> = ({ analysis }) => {
+export const ReplayChart: React.FC<ReplayChartProps> = ({ analysis, active }) => {
+  const [compact, setCompact] = useState(() => window.innerWidth <= 620);
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 620px)');
+    const update = () => setCompact(query.matches);
+    query.addEventListener('change', update);
+    return () => query.removeEventListener('change', update);
+  }, []);
+
   const { paths, combined, per_sleeve } = analysis;
   const n = paths.timestamps_utc.length;
   const [cursorIdx, setCursorIdx] = useState<number>(combined.worst_bar_index);
@@ -31,7 +40,7 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({ analysis }) => {
   }, [analysis.analysis_id, combined.worst_bar_index]);
 
   useEffect(() => {
-    if (!playing || n <= 1) return;
+    if (!active || !playing || n <= 1) return;
     const id = window.setInterval(() => {
       setCursorIdx((prev) => {
         if (prev >= n - 1) {
@@ -42,7 +51,7 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({ analysis }) => {
       });
     }, 80);
     return () => window.clearInterval(id);
-  }, [playing, n]);
+  }, [active, playing, n]);
 
   if (n < 2) {
     return (
@@ -71,7 +80,7 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({ analysis }) => {
   const padMin = minVal - span * 0.06;
   const padMax = maxVal + span * 0.06;
 
-  const W = 780;
+  const W = compact ? 360 : 780;
   const H = 250;
   const M_L = 82;
   const M_R = 16;
@@ -98,7 +107,7 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({ analysis }) => {
   const allThreeOverlap = noStopEqIdeal && idealEqStressed;
 
   const yTicks = [0.25, 0.5, 0.75].map((frac) => padMin + frac * (padMax - padMin));
-  const xTickIdxs = [0, Math.floor((n - 1) * 0.25), Math.floor((n - 1) * 0.5), Math.floor((n - 1) * 0.75), n - 1];
+  const xTickIdxs = compact ? [0, n - 1] : [0, Math.floor((n - 1) * 0.25), Math.floor((n - 1) * 0.5), Math.floor((n - 1) * 0.75), n - 1];
 
   const handlePointerMove = (e: React.MouseEvent<SVGSVGElement>) => {
     const svg = svgRef.current;
@@ -374,6 +383,7 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({ analysis }) => {
         </span>
       </div>
 
+      <details><summary>Strategy exits and stop details</summary>
       <div className="table-wrap">
         <table className="data-table">
           <thead>
@@ -424,6 +434,7 @@ export const ReplayChart: React.FC<ReplayChartProps> = ({ analysis }) => {
           </tbody>
         </table>
       </div>
+      </details>
 
       {analysis.depends_on_execution && analysis.drag_0pct_loss_paise !== null && analysis.drag_5pct_loss_paise !== null && (
         <div className="banner banner-amber" style={{ marginTop: 10, marginBottom: 0 }}>

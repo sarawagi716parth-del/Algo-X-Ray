@@ -78,6 +78,16 @@ export const App: React.FC = () => {
   const [baselineLossPaise, setBaselineLossPaise] = useState<number | null>(null);
   const [baselineBudgetInr, setBaselineBudgetInr] = useState<number | null>(null);
 
+  const [stage, setStage] = useState<'compare' | 'replay' | 'guard' | null>(null);
+  const pending = isOutdated || analyzing;
+  const focusPanel = (id: string) => {
+    requestAnimationFrame(() => {
+      const panel = document.getElementById(id);
+      panel?.focus({ preventScroll: true });
+      panel?.scrollIntoView({ block: 'start' });
+    });
+  };
+
   const csrfRef = useRef<string>('');
   const revRef = useRef<number>(0);
   const abortRef = useRef<AbortController | null>(null);
@@ -95,7 +105,7 @@ export const App: React.FC = () => {
         setGuard((await gdRes.json()) as GuardResponse);
       }
     } catch {
-      // Keep UI truthful on network failure
+      setStatus(null);
     }
   }, []);
 
@@ -117,6 +127,7 @@ export const App: React.FC = () => {
       revRef.current = nextRev;
       const payload: PlanInput = { ...targetPlan, revision: nextRev };
 
+      setIsOutdated(true);
       setAnalyzing(true);
       setAnalyzeError(null);
       try {
@@ -131,7 +142,7 @@ export const App: React.FC = () => {
         });
         const data = await res.json();
         if (!res.ok) {
-          throw new Error(data.detail || `Analysis failed (HTTP ${res.status})`);
+          throw new Error(data.detail || 'Unable to calculate this plan.');
         }
         if (nextRev !== revRef.current) return;
         const rec = data as AnalysisResponse;
@@ -160,7 +171,7 @@ export const App: React.FC = () => {
     (async () => {
       try {
         const res = await fetch('/api/bootstrap', { cache: 'no-store' });
-        if (!res.ok) throw new Error(`Bootstrap failed (${res.status})`);
+        if (!res.ok) throw new Error('Could not load the portfolio editor.');
         const boot = (await res.json()) as BootstrapResponse;
         if (!active) return;
         csrfRef.current = boot.csrf_token;
@@ -168,7 +179,7 @@ export const App: React.FC = () => {
         setBootstrap(boot);
         const initialPlan = clonePlan(boot.presets[0].plan);
         setPlan(initialPlan);
-        await refreshStatusAndGuard();
+        void refreshStatusAndGuard();
         await executeAnalyze(initialPlan);
       } catch (e) {
         if (active) {
@@ -195,6 +206,11 @@ export const App: React.FC = () => {
       firstMountSkipRef.current = false;
       return;
     }
+    // Invalidate the previous response before the debounce window, even for invalid edits.
+    abortRef.current?.abort();
+    revRef.current++;
+    setAnalyzing(false);
+    setComparison(null);
     const errs = validatePlanLocally(plan);
     setIsOutdated(true);
     if (errs.length > 0) return;
@@ -206,13 +222,10 @@ export const App: React.FC = () => {
   }, [plan, bootstrap, executeAnalyze]);
 
   const updatePlan = (updater: (prev: PlanInput) => PlanInput, pushUndo = true) => {
-    setPlan((prev) => {
-      if (!prev) return prev;
-      if (pushUndo) {
-        setUndoStack((st) => [...st.slice(-10), clonePlan(prev)]);
-      }
-      return updater(clonePlan(prev));
-    });
+    if (!plan) return;
+    setIsOutdated(true);
+    if (pushUndo) setUndoStack(st => [...st.slice(-10), clonePlan(plan)]);
+    setPlan(updater(clonePlan(plan)));
   };
 
   const localErrors = useMemo(() => (plan ? validatePlanLocally(plan) : []), [plan]);
@@ -241,6 +254,8 @@ export const App: React.FC = () => {
 
   const handleRunCompare = async (mode: 'swap' | 'resize' | 'both') => {
     if (!analysis) return;
+    const revision = revRef.current;
+    setAnalyzeError(null);
     setComparing(true);
     try {
       const res = await fetch('/api/compare', {
@@ -255,9 +270,11 @@ export const App: React.FC = () => {
         const d = await res.json();
         throw new Error(d.detail || 'Comparison failed');
       }
-      setComparison((await res.json()) as CompareResponse);
+      const result = (await res.json()) as CompareResponse;
+      if (revision === revRef.current && result.snapshot_id === analysis.snapshot_id &&
+          result.analysis_id === analysis.analysis_id) setComparison(result);
     } catch (e) {
-      setAnalyzeError(e instanceof Error ? e.message : 'Comparison failed');
+      if (revision === revRef.current) setAnalyzeError(e instanceof Error ? e.message : 'Comparison failed');
     } finally {
       setComparing(false);
     }
@@ -315,7 +332,11 @@ export const App: React.FC = () => {
     if (!res.ok) return;
     const data = await res.json();
     csrfRef.current = data.csrf_token;
-    revRef.current = 0;
+    abortRef.current?.abort();
+    setStage(null);
+    setAnalysis(null);
+    setDrawerOpen(false);
+    revRef.current++;
     setSelectedPresetId('priya_default');
     setUndoStack([]);
     setComparison(null);
@@ -324,7 +345,7 @@ export const App: React.FC = () => {
     const freshPlan = clonePlan(data.default_plan as PlanInput);
     firstMountSkipRef.current = true;
     setPlan(freshPlan);
-    await refreshStatusAndGuard();
+    void refreshStatusAndGuard();
     await executeAnalyze(freshPlan);
   };
 
@@ -402,19 +423,27 @@ export const App: React.FC = () => {
       ? { label: 'Near limit', cls: 'pill-warn' }
       : { label: 'Within budget', cls: 'pill-live' };
 
-  const utilColor = combined?.breaches_budget ? '#dc2626' : isNearLimit ? '#d97706' : '#16a34a';
 
-  // Before vs after & sleeve contribution bar maxima
+
+  // All three bars share one scale.
   const beforeLossP = analysis?.before.stressed_loss_paise ?? 0;
   const combLossP = combined?.stressed_loss_paise ?? 0;
   const maxBarRef = Math.max(1, beforeLossP, combLossP, budgetPaise);
   const worstIdx = combined?.worst_bar_index ?? 0;
-  const maxContribAbs = analysis
-    ? Math.max(1, ...analysis.per_sleeve.map((s) => Math.abs(s.stressed_series_paise[worstIdx] ?? 0)))
-    : 1;
+  const sensitive = analysis?.fingerprints.filter(f => f.pnl_iv_plus_10_paise < 0)
+    .map(f => catalogById[f.strategy_id].short_label) ?? [];
+  const driver = analysis?.per_sleeve.map(s => ({
+    name: catalogById[s.strategy_id].short_label,
+    loss: -s.stressed_series_paise[worstIdx],
+  })).sort((a, b) => b.loss - a.loss)[0];
+  const exposure = sensitive.length > 1
+    ? new Intl.ListFormat('en').format(sensitive) + ' all lose value when expected volatility rises by 10 points.'
+    : sensitive.length === 1 ? 'Only ' + sensitive[0] + ' loses value when expected volatility rises by 10 points.'
+    : 'None of these strategies loses value in the 10-point volatility test.';
 
   return (
     <div className="app-shell">
+      <div inert={drawerOpen}>
       <header className="top-header">
         <div className="brand-group">
           <svg className="brand-logo" viewBox="0 0 32 32" fill="none" aria-hidden="true">
@@ -432,7 +461,7 @@ export const App: React.FC = () => {
         <div className="header-pills">
           <span className={`pill pill-fixed-feed ${feedPillClass}`} title={status?.feed.source_label ?? ''}>
             <span className="status-dot" />
-            {status?.feed.ws_connected ? 'Live WS' : status?.feed.feed_mode ?? 'Feed'} · {feedAgeText}
+            {!status?.feed.available ? 'Quotes' : status.feed.is_stale ? 'Stale' : 'Market data'} · {feedAgeText}
           </span>
           <span className="pill pill-subtle" title={status?.team_key.message ?? ''}>
             {shortKeyLabel}
@@ -471,7 +500,7 @@ export const App: React.FC = () => {
       {status?.feed.is_stale && (
         <div className="banner banner-amber">
           <span>
-            <strong>Stale or incomplete feed:</strong> {status.feed.stale_reasons.join(', ')}. Last values shown for
+            <strong>Stale or incomplete feed:</strong> Last values shown for
             inspection only; paper entry guard cannot pass on stale quotes.
           </span>
           <button type="button" className="btn btn-sm" onClick={() => void executeAnalyze(plan)}>
@@ -491,10 +520,10 @@ export const App: React.FC = () => {
 
       <div className="first-screen-grid">
         {/* LEFT COLUMN: BUILD PLAN */}
-        <section className="card" aria-labelledby="plan-heading">
+        <section className="card editor" id="editor" tabIndex={-1} aria-labelledby="plan-heading">
           <div className="card-header">
             <h2 id="plan-heading" className="card-title">
-              1. Build plan
+              Your plan
             </h2>
             <select
               aria-label="Load demo preset"
@@ -596,7 +625,7 @@ export const App: React.FC = () => {
                       plan.existing.some((other, j) => j !== idx && other.id === c.id);
                     return (
                       <option key={c.id} value={c.id} disabled={takenElsewhere}>
-                        {c.short_label} ({c.id}) — {c.exposure_summary}
+                        {c.short_label} ({c.id})
                       </option>
                     );
                   })}
@@ -701,7 +730,7 @@ export const App: React.FC = () => {
                     const taken = plan.existing.some((ex) => ex.id === c.id);
                     return (
                       <option key={c.id} value={c.id} disabled={taken}>
-                        {c.short_label} ({c.id}) — {c.exposure_summary}
+                        {c.short_label} ({c.id})
                       </option>
                     );
                   })}
@@ -759,12 +788,15 @@ export const App: React.FC = () => {
                   />
                 </div>
               </div>
-              <div className="muted" style={{ marginTop: 4 }}>
-                {catalogById[plan.candidate.id]?.rule_summary}
-              </div>
             </div>
           )}
 
+          <details className="muted">
+            <summary>Strategy rules and positions</summary>
+            {[...plan.existing, ...(plan.candidate ? [plan.candidate] : [])].map(item =>
+              <p key={item.id}><b>{catalogById[item.id].short_label}</b> · {catalogById[item.id].rule_summary}</p>
+            )}
+          </details>
           <div className="summary-strip">
             <span>Allocated: <strong className="num">{formatInr(allocatedInr)}</strong></span>
             <span>Idle cash: <strong className="num">{formatInr(idleInr)}</strong></span>
@@ -975,133 +1007,60 @@ export const App: React.FC = () => {
           </details>
         </section>
 
-        {/* RIGHT COLUMN: PRIMARY X-RAY ANSWER */}
-        <section className="card" aria-labelledby="xray-heading">
+        <section className="card decision" id="decision" tabIndex={-1} aria-labelledby="xray-heading">
           <div className="card-header">
-            <div>
-              <h2 id="xray-heading" className="card-title">
-                2. X-Ray Result
-              </h2>
-              {analysis && (
-                <div className="muted">
-                  {analysis.paths.scenario_title} · As of {formatIst(analysis.as_of_utc)}
-                </div>
-              )}
-            </div>
-            {analysis && (
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <button type="button" className="btn btn-sm" onClick={() => openEvidence('legs')}>
-                  Why?
-                </button>
-                <button type="button" className="btn btn-sm" onClick={() => openEvidence('ml')}>
-                  AI &amp; ML
-                </button>
-                <button type="button" className="btn btn-sm" onClick={() => openEvidence('es99')}>
-                  Monte Carlo ES99
-                </button>
-              </div>
-            )}
+            <h2 id="xray-heading" className="card-title">Portfolio risk preview</h2>
+            {analysis && <span className="muted">Prices as of {formatIst(analysis.as_of_utc)}</span>}
           </div>
-
-          {!analysis && analyzing && <p>Running Black-76 repricing and historical replay…</p>}
-
+          {!analysis && analyzing && <p>Calculating scenario loss…</p>}
           {analysis && combined && (
-            <div style={isOutdated ? { opacity: 0.62 } : undefined}>
-              {isOutdated && (
-                <div className="banner banner-amber" style={{ marginBottom: 8 }}>
-                  <span>Updating result for your latest edit…</span>
-                </div>
-              )}
-
+            <div>
+              {pending && <div className="banner banner-amber" role="status">Previous result · {localErrors.length || analyzeError ? 'Check inputs or retry' : 'Recalculating…'}</div>}
               <div className={`hero-outcome ${heroToneClass}`}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-                  <strong style={{ fontSize: '1.04rem' }}>
-                    {analysis.evidence_status !== 'ok'
-                      ? 'Not enough evidence to pass entry'
-                      : combined.breaches_budget
-                      ? `Exceeds ₹${analysis.request.budget_inr.toLocaleString('en-IN')} limit by ${formatPaise(-combined.headroom_paise)}`
-                      : combined.on_exact_limit
-                      ? 'Exactly on your loss limit'
-                      : isNearLimit
-                      ? `Near limit (${formatPaise(combined.headroom_paise)} headroom left)`
-                      : `Within budget (${formatPaise(combined.headroom_paise)} headroom)`}
-                  </strong>
-                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <div className="scenario">{analysis.paths.is_synthetic ? 'Synthetic shock' : 'Historical replay'} · {analysis.paths.scenario_title}</div>
+                <div className="headline">
+                  <div>
+                    <div>Scenario loss with stressed exits</div>
+                    <strong className="amount">{formatPaise(combLossP)}</strong>
+                  </div>
+                  <div>
                     <span className={`pill ${compliancePill.cls}`}>{compliancePill.label}</span>
-                    <span className="pill">Severity: {analysis.risk_level}</span>
+                    <div className="gap">{formatPaise(Math.abs(combined.headroom_paise))} {combined.breaches_budget ? 'over' : 'left in'} your {formatInr(analysis.request.budget_inr)} budget</div>
                   </div>
                 </div>
-
-                <div className="hero-numbers">
-                  <div>
-                    <div className="metric-label">Stressed stop loss</div>
-                    <div className="metric-val" style={{ color: combined.breaches_budget ? 'var(--red)' : 'var(--ink-navy)' }}>
-                      {formatPaise(combined.stressed_loss_paise)}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="metric-label">Your loss budget</div>
-                    <div className="metric-val">{formatInr(analysis.request.budget_inr)}</div>
-                  </div>
-                  <div>
-                    <div className="metric-label">Candidate adds (marginal)</div>
-                    <div className="metric-val" style={{ color: analysis.marginal_loss_paise > 0 ? 'var(--red)' : 'var(--green)' }}>
-                      {analysis.request.candidate ? formatPaise(analysis.marginal_loss_paise, true) : '—'}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Dynamic Loss-Budget Utilization Meter */}
-                <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', fontWeight: 600 }}>
-                    <span>Loss budget utilization</span>
-                    <span className="num">{utilPct.toFixed(1)}% of {formatInr(analysis.request.budget_inr)}</span>
-                  </div>
-                  <div className="util-track" role="progressbar" aria-valuenow={Math.min(100, Math.round(utilPct))} aria-valuemin={0} aria-valuemax={100}>
-                    <div
-                      className="util-fill"
-                      style={{
-                        width: `${Math.min(100, Math.max(0, utilPct))}%`,
-                        background: utilColor,
-                      }}
-                    />
-                  </div>
-                </div>
-
-                <div className="riskometer-bar" aria-label={`Riskometer severity ${analysis.risk_level}`}>
-                  {(['Low', 'Moderate', 'Elevated', 'High', 'Very high'] as const).map((lvl) => {
-                    const isActive = analysis.risk_level === lvl;
-                    const cls = isActive ? `active-${lvl.split(' ')[0]}` : '';
-                    return (
-                      <div key={lvl} className={`risk-seg ${cls}`}>
-                        {lvl}
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <p style={{ margin: '6px 0 0', fontSize: '0.86rem' }}>
-                  {analysis.explanation_facts.driver_sentence}
-                </p>
-                <div className="muted" style={{ marginTop: 3 }}>
-                  No-stop worst loss: <strong className="num">{formatPaise(combined.no_stop_loss_paise)}</strong> · Actual losses can exceed these scenarios.
+                <div className="impact">
+                  <span>{analysis.request.candidate ? <>Adding <b>{catalogById[analysis.request.candidate.id].short_label}</b> changes your loss by <b>{formatPaise(analysis.marginal_loss_paise, true)}</b></> : 'Existing strategies only'}</span>
+                  <span>{analysis.risk_level} risk</span>
                 </div>
               </div>
-
+              <nav className="next" aria-label="Explore this result">
+                <button className="btn btn-primary" disabled={pending} onClick={() => {
+                  setStage('compare');
+                  if (!comparison && !comparing && analysis.decision_preview.has_candidate_intent) void handleRunCompare('both');
+                  focusPanel('workspace');
+                }}>Compare alternatives</button>
+                <button className="btn" disabled={pending} onClick={() => { setStage('replay'); focusPanel('workspace'); }}>
+                  {analysis.paths.is_synthetic ? 'Replay shock' : 'Replay crash'}
+                </button>
+                <button className="btn" onClick={() => { setStage('guard'); focusPanel('workspace'); }}>Review guard</button>
+              </nav>
+              <div className="why">
+                <strong>Why?</strong> {exposure}{' '}
+                {driver && driver.loss > 0 ? <>At the worst point, {combined.losing_together_at_worst} of {combined.active_count} strategies lost money and {driver.name} contributed the largest loss ({formatPaise(driver.loss)}).</> : 'The combined plan stayed at or above its starting value.'}
+                {' '}<button className="link" onClick={() => openEvidence('legs')}>Inspect legs &amp; Greeks</button>
+              </div>
+              {analysis.depends_on_execution && <div className="banner banner-amber">The budget outcome depends on execution costs.</div>}
               {analysis.reasons.length > 0 && (
                 <div className="banner banner-amber" style={{ marginBottom: 8 }}>
-                  <span><strong>Evidence notes:</strong> {analysis.reasons.join(' · ')}</span>
+                  <details><summary>Evidence is incomplete. Check the data before proceeding.</summary>{analysis.reasons.join(' · ')}</details>
                 </div>
               )}
 
-              {/* Compact Before-vs-After & Strategy Loss Contribution Visual */}
-              <div className="mini-bars-grid">
-                <div className="mini-bar-card">
-                  <strong style={{ fontSize: '0.78rem' }}>Before vs. Combined Loss</strong>
+              <div className="comparison-bars">
                   {[
-                    { label: 'Before (A+B)', val: beforeLossP, color: '#64748b' },
-                    { label: 'Combined', val: combLossP, color: combined.breaches_budget ? '#dc2626' : '#1d4ed8' },
-                    { label: 'Loss Budget', val: budgetPaise, color: '#0f1e36' },
+                    { label: 'Existing', val: beforeLossP, color: '#64748b' },
+                    { label: 'Proposed', val: combLossP, color: combined.breaches_budget ? '#dc2626' : '#1d4ed8' },
+                    { label: 'Budget', val: budgetPaise, color: '#0f1e36' },
                   ].map((b) => (
                     <div key={b.label} className="hbar-row">
                       <span>{b.label}</span>
@@ -1111,27 +1070,15 @@ export const App: React.FC = () => {
                       <span className="num" style={{ textAlign: 'right' }}>{formatPaise(b.val)}</span>
                     </div>
                   ))}
-                </div>
-                <div className="mini-bar-card">
-                  <strong style={{ fontSize: '0.78rem' }}>Trough Loss Contributions</strong>
-                  {analysis.per_sleeve.map((s) => {
-                    const p = s.stressed_series_paise[worstIdx] ?? 0;
-                    const wPct = Math.min(100, Math.round((Math.abs(p) / maxContribAbs) * 100));
-                    return (
-                      <div key={s.strategy_id} className="hbar-row">
-                        <span>{catalogById[s.strategy_id]?.short_label ?? s.strategy_id}</span>
-                        <div className="hbar-bg">
-                          <div className="hbar-fg" style={{ width: `${wPct}%`, background: p < 0 ? '#dc2626' : '#16a34a' }} />
-                        </div>
-                        <span className="num" style={{ textAlign: 'right', color: p < 0 ? 'var(--red)' : 'var(--green)' }}>
-                          {formatPaise(p, true)}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
               </div>
-
+              <div className="muted">Without stops, the worst loss was {formatPaise(combined.no_stop_loss_paise)}. Actual losses can exceed these scenarios.</div>
+              <div className="evidence-links">
+                <button className="link" onClick={() => openEvidence('ml')}>AI &amp; ML validation</button>
+                <button className="link" onClick={() => openEvidence('es99')}>Monte Carlo ES99</button>
+              </div>
+              <details>
+                <summary>Loss breakdown and budget use ({utilPct}%)</summary>
+                {analysis.per_sleeve.map(s => <p key={s.strategy_id}>{catalogById[s.strategy_id].short_label} at the worst point · {formatPaise(s.stressed_series_paise[worstIdx], true)}</p>)}
               <div className="table-wrap">
                 <table className="data-table">
                   <thead>
@@ -1170,6 +1117,7 @@ export const App: React.FC = () => {
                   </tbody>
                 </table>
               </div>
+              </details>
             </div>
           )}
         </section>
@@ -1177,9 +1125,14 @@ export const App: React.FC = () => {
 
       {/* LOWER WORKSPACE STAGES */}
       {analysis && (
-        <div className="section-stack">
-          <ReplayChart analysis={analysis} />
-
+        <div id="workspace" tabIndex={-1} hidden={!stage}>
+          <div className="stage-nav">
+            <button className="link" onClick={() => focusPanel('decision')}>↑ Back to result</button>
+            <button className="link" onClick={() => focusPanel('editor')}>Edit plan</button>
+          </div>
+          {pending && <div className="banner banner-amber">Previous analysis · Waiting for updated results</div>}
+          <div hidden={stage !== 'replay'}><ReplayChart analysis={analysis} active={stage === 'replay'} /></div>
+          <div hidden={stage !== 'compare'} inert={pending}>
           <ComparePanel
             analysis={analysis}
             comparison={comparison}
@@ -1206,15 +1159,15 @@ export const App: React.FC = () => {
             }}
             canUndo={undoStack.length > 0}
             onUndo={() => {
-              setUndoStack((st) => {
-                if (st.length === 0) return st;
-                const prev = st[st.length - 1];
-                setPlan(clonePlan(prev));
-                return st.slice(0, -1);
-              });
+              const previous = undoStack[undoStack.length - 1];
+              if (!previous) return;
+              setUndoStack(stack => stack.slice(0, -1));
+              updatePlan(() => clonePlan(previous), false);
             }}
           />
 
+          </div>
+          <div hidden={stage !== 'guard'}>
           <EntryGuardPanel
             analysis={analysis}
             guard={guard}
@@ -1223,6 +1176,7 @@ export const App: React.FC = () => {
             onRevoke={handleRevokeGuard}
             onAttemptPaper={handleAttemptPaper}
           />
+          </div>
         </div>
       )}
 
@@ -1230,7 +1184,8 @@ export const App: React.FC = () => {
       {analysis && combined && (
         <div className="mobile-sticky-bar">
           <div style={{ fontSize: '0.8rem' }}>
-            <strong>{formatPaise(combined.stressed_loss_paise)}</strong> vs {formatInr(analysis.request.budget_inr)} ({compliancePill.label})
+            <button className="link" onClick={() => focusPanel('decision')}>{pending ? 'Previous' : 'Loss'} {formatPaise(combLossP)}</button>
+            <button className="link" onClick={() => focusPanel('editor')}>Edit plan</button>
           </div>
           <button type="button" className="btn btn-primary btn-sm" onClick={() => void executeAnalyze(plan)}>
             {analyzing ? 'Updating…' : 'Recalculate'}
@@ -1238,7 +1193,9 @@ export const App: React.FC = () => {
         </div>
       )}
 
+      </div>
       <EvidenceDrawer
+        pending={pending}
         open={drawerOpen}
         initialTab={drawerTab}
         onClose={() => setDrawerOpen(false)}
