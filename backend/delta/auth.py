@@ -68,7 +68,7 @@ async def verify_read_only_key(
 
     if not pair_status.configured:
         msg = (
-            "Public data · team key pending"
+            "Public market data only — Delta India read-only key not configured."
             if environment == "india_production"
             else "Testnet credentials not configured"
         )

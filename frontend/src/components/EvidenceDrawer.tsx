@@ -338,7 +338,7 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
 
                 {analysis.ml_model_report.per_class_metrics && (
                   <div style={{ marginBottom: 14 }}>
-                    <h3>Per-Class Precision, Recall, F1 &amp; Support (16,400 Held-Out Samples)</h3>
+                    <h3>Per-Class Precision, Recall, F1 &amp; Support ({analysis.ml_model_report.test_samples.toLocaleString()} Held-Out Samples)</h3>
                     <div className="table-wrap">
                       <table className="data-table">
                         <thead>
@@ -399,7 +399,13 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
 
                 {analysis.ml_model_report.failure_cases && analysis.ml_model_report.failure_cases.length > 0 && (
                   <div>
-                    <h3>Sample Boundary Failure Cases (of 369 misclassified rows)</h3>
+                    <h3>
+                      Sample Boundary Failure Cases (of{' '}
+                      {(analysis.ml_model_report.confusion_matrix ?? [])
+                        .reduce((acc, row, r) => acc + row.reduce((s, v, c) => s + (r === c ? 0 : v), 0), 0)
+                        .toLocaleString()}{' '}
+                      misclassified rows)
+                    </h3>
                     <div className="table-wrap">
                       <table className="data-table">
                         <thead>
@@ -648,11 +654,17 @@ export const EvidenceDrawer: React.FC<EvidenceDrawerProps> = ({
               <li>Live options validated: BTC {status.feed.option_counts.BTC} · ETH {status.feed.option_counts.ETH}</li>
               <li>Platform conversion rate: ₹{status.inr_per_usd} per USD (separate from market FX)</li>
             </ul>
-            <h3>Team Read-Only India Key</h3>
+            <h3>Delta India Read-Only Authentication</h3>
             <p>
-              {status.team_key.badge === status.team_key.message
-                ? status.team_key.badge
-                : `${status.team_key.badge} — ${status.team_key.message}`}
+              <strong>{status.team_key.badge}</strong>
+              {status.team_key.message && status.team_key.message !== status.team_key.badge
+                ? ` — ${status.team_key.message}`
+                : ''}
+            </p>
+            <p className="muted">
+              State: <code>{status.team_key.state}</code> · Configured: {status.team_key.configured ? 'Yes' : 'No'} · Verified within 5m:{' '}
+              {status.team_key.verified_within_5m ? 'Yes' : 'No'}
+              {status.team_key.clock_skew_seconds !== null ? ` · Clock skew: ${status.team_key.clock_skew_seconds.toFixed(2)}s` : ''}
             </p>
             <h3>Isolated India Testnet Probe</h3>
             <p>

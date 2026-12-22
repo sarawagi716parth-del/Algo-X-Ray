@@ -1,11 +1,10 @@
 # Algo X-Ray — 7-Minute Live Demo & Q&A Script
 
 ## Setup Checklist Before Stepping On Stage
-1. Confirm `.env` contains the team's read-only `DELTA_INDIA_API_KEY` and `DELTA_INDIA_API_SECRET` (trading disabled).
-2. Run `.\.venv\Scripts\python.exe scripts/doctor.py --live` and verify PASS on public feed, historical cache (121/121 Oct 10 bars), read-only key, clock sync, and testnet probe.
-3. Start the single-worker server (`.\.venv\Scripts\python.exe scripts/start.py`) and confirm `http://127.0.0.1:8000` loads cleanly.
-4. Keep `cloudflared tunnel --url http://127.0.0.1:8000` running in a second terminal if judges need the live HTTPS link, with `XRAY_PUBLIC_ORIGIN` set in `.env`.
-5. Keep a hotspot ready as network fallback and verify the local historical cache (`data_cache/history/`) is intact.
+1. Open the live Railway deployment (`https://algo-x-ray-production.up.railway.app`) or run locally (`.\.venv\Scripts\python.exe scripts/start.py` at `http://127.0.0.1:8000`).
+2. Optionally run `.\.venv\Scripts\python.exe scripts/doctor.py --live` locally if verifying a read-only Delta India key (`GET /v2/wallet/balances`).
+3. Verify the header feed pill shows live quotes (`Market data · <age>`) and the auth pill accurately reflects `Auth: Verified` or `Public data only`.
+4. Keep a mobile hotspot ready as network fallback during live demos.
 
 ---
 

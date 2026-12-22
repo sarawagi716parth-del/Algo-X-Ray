@@ -393,12 +393,41 @@ export const App: React.FC = () => {
       ? 'pill-warn'
       : 'pill-live';
 
+  const feedPillLabel =
+    !status
+      ? 'Market data: checking…'
+      : !status.feed.available || status.feed.feed_mode === 'offline'
+      ? 'Market data unavailable'
+      : status.feed.is_stale
+      ? `Stale · ${feedAgeText}`
+      : `Market data · ${feedAgeText}`;
+
+  const keyState = status?.team_key.state;
+  const keyPillClass =
+    !status
+      ? 'pill-subtle'
+      : keyState === 'verified' && status.team_key.verified_within_5m
+      ? 'pill-live'
+      : keyState === 'verifying'
+      ? 'pill-blue'
+      : keyState === 'verified'
+      ? 'pill-warn'
+      : keyState === 'failed' || keyState === 'setup_error'
+      ? 'pill-bad'
+      : 'pill-subtle';
+
   const shortKeyLabel =
-    status?.team_key.state === 'verified'
-      ? 'Key: Verified'
-      : status?.team_key.state === 'failed' || status?.team_key.state === 'setup_error'
-      ? 'Key: Check failed'
-      : 'Key: Pending';
+    !status
+      ? 'Auth: Checking…'
+      : keyState === 'verified' && status.team_key.verified_within_5m
+      ? 'Auth: Verified'
+      : keyState === 'verifying'
+      ? 'Auth: Verifying…'
+      : keyState === 'verified'
+      ? 'Auth: Re-verifying'
+      : keyState === 'failed' || keyState === 'setup_error'
+      ? 'Auth: Failed'
+      : 'Public data only';
 
   const combined = analysis?.combined;
   const budgetPaise = (analysis?.request.budget_inr ?? 1) * 100;
@@ -461,9 +490,9 @@ export const App: React.FC = () => {
         <div className="header-pills">
           <span className={`pill pill-fixed-feed ${feedPillClass}`} title={status?.feed.source_label ?? ''}>
             <span className="status-dot" />
-            {!status?.feed.available ? 'Quotes' : status.feed.is_stale ? 'Stale' : 'Market data'} · {feedAgeText}
+            {feedPillLabel}
           </span>
-          <span className="pill pill-subtle" title={status?.team_key.message ?? ''}>
+          <span className={`pill ${keyPillClass}`} title={status?.team_key.message ?? ''}>
             {shortKeyLabel}
           </span>
           <button

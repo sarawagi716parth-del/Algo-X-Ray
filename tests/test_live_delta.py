@@ -22,7 +22,12 @@ def test_live_delta_india_end_to_end(tmp_path: Path):
         client = DeltaReadOnlyClient()
         collector = MarketFeedCollector(settings, client)
 
+        # Delta's 900-ticker REST sweep occasionally has ~10.2s cross-leg timestamp skew;
+        # keep the strict 10s rule intact and allow one bounded retry on transient skew.
         snap = await collector.refresh_once()
+        if snap.is_stale and all("cross_leg_skew" in r for r in snap.stale_reasons):
+            await asyncio.sleep(2.0)
+            snap = await collector.refresh_once()
         assert "BTCUSD" in snap.perpetuals
         assert "ETHUSD" in snap.perpetuals
         assert len(snap.options) > 50

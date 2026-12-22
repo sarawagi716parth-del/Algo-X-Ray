@@ -17,8 +17,12 @@ from backend.app import create_app
 from backend.delta.feed import MarketFeedCollector
 from backend.delta.history import HistoryCacheStore
 from backend.settings import PROJECT_ROOT, load_settings
-from tests.test_ml_and_es99 import _make_hourly_bars
-from tests.conftest import make_fixture_crash_series, make_fixture_snapshot, make_fixture_stress_days
+from tests.conftest import (
+    make_fixture_crash_series,
+    make_fixture_hourly_bars,
+    make_fixture_snapshot,
+    make_fixture_stress_days,
+)
 
 
 def _free_port() -> int:
@@ -30,6 +34,7 @@ def _free_port() -> int:
 def _start_server(tmp_path: Path, use_live_feed: bool = False):
     port = _free_port()
     settings = load_settings(
+        env_path=(PROJECT_ROOT / ".env") if use_live_feed else (tmp_path / "no.env"),
         environ={"XRAY_PORT": str(port)},
         cache_dir=PROJECT_ROOT / "data_cache" if use_live_feed else tmp_path,
     )
@@ -47,7 +52,7 @@ def _start_server(tmp_path: Path, use_live_feed: bool = False):
         collector.latest_snapshot = make_fixture_snapshot()
         hist_store = HistoryCacheStore(tmp_path)
         hist_store.save_series(make_fixture_crash_series())
-        hist_store.save_hourly_context(*_make_hourly_bars(), make_fixture_stress_days(), "MARK:BTCUSD", "MARK:ETHUSD")
+        hist_store.save_hourly_context(*make_fixture_hourly_bars(), make_fixture_stress_days(), "MARK:BTCUSD", "MARK:ETHUSD")
         app = create_app(settings=settings, collector=collector, history_store=hist_store, start_background=False)
 
     config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
@@ -55,13 +60,19 @@ def _start_server(tmp_path: Path, use_live_feed: bool = False):
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
 
-    # Wait until listening
-    for _ in range(80):
+    # Wait until listening (longer budget for live feed/auth startup)
+    ready = False
+    for _ in range(240):
+        if not thread.is_alive():
+            raise RuntimeError("Uvicorn test server thread exited before binding port.")
         try:
             with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                ready = True
                 break
         except OSError:
             time.sleep(0.15)
+    if not ready:
+        raise RuntimeError(f"Uvicorn test server did not bind 127.0.0.1:{port} within 36s.")
     return server, thread, f"http://127.0.0.1:{port}"
 
 

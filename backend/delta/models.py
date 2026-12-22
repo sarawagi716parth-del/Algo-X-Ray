@@ -25,6 +25,7 @@ class FeedMode(str, Enum):
 
 class AuthState(str, Enum):
     VERIFIED = "verified"
+    VERIFYING = "verifying"
     PENDING_KEY = "pending_key"
     SETUP_ERROR = "setup_error"
     FAILED = "failed"

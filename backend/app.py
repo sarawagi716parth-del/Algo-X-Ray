@@ -94,10 +94,20 @@ class AppRuntime:
         self.ml_service = ExposureClassifierService(settings.cache_dir / "models")
         self.start_background = start_background
 
+        if settings.india_key_status.partial:
+            init_state = AuthState.SETUP_ERROR
+            init_msg = settings.india_key_status.error or "Half-configured Delta India credentials."
+        elif settings.india_key_status.configured:
+            init_state = AuthState.VERIFYING
+            init_msg = "Verification in progress"
+        else:
+            init_state = AuthState.PENDING_KEY
+            init_msg = "Public market data only — Delta India read-only key not configured."
+
         self.india_auth: AuthCheckStatus = AuthCheckStatus(
             environment="india_production",
-            state=AuthState.SETUP_ERROR if settings.india_key_status.partial else AuthState.PENDING_KEY,
-            message=settings.india_key_status.error or "Public data · team key pending",
+            state=init_state,
+            message=init_msg,
         )
         self.testnet_status: TestnetProbeStatus = TestnetProbeStatus()
         self._stop_event = asyncio.Event()
@@ -161,14 +171,20 @@ class AppRuntime:
     async def start(self) -> None:
         if not self.start_background:
             return
-        try:
-            await asyncio.wait_for(self.collector.refresh_once(), timeout=10.0)
-        except Exception:
-            pass
-        try:
-            await asyncio.wait_for(self.refresh_auth_and_testnet(), timeout=8.0)
-        except Exception:
-            pass
+
+        async def _init_feed() -> None:
+            try:
+                await asyncio.wait_for(self.collector.refresh_once(), timeout=10.0)
+            except Exception:
+                pass
+
+        async def _init_auth() -> None:
+            try:
+                await asyncio.wait_for(self.refresh_auth_and_testnet(), timeout=8.0)
+            except Exception:
+                pass
+
+        await asyncio.gather(_init_feed(), _init_auth())
 
         self._bg_tasks = [
             asyncio.create_task(self.collector.run_rest_loop(self._stop_event, interval_seconds=5.0)),
@@ -391,6 +407,19 @@ def create_app(
             return ids[0]
         return OCT_10_2025_EVENT_ID
 
+    @fastapi_app.get("/api/health")
+    async def api_health() -> dict[str, Any]:
+        snap = runtime.collector.latest_snapshot
+        all_series = runtime.history_store.list_series()
+        return {
+            "ok": True,
+            "feed_available": snap is not None,
+            "feed_mode": snap.feed_mode.value if snap else FeedMode.OFFLINE.value,
+            "history_ready": len(all_series) > 0,
+            "ml_ready": runtime.ml_service.artifact is not None,
+            "auth_state": runtime.india_auth.state.value,
+        }
+
     @fastapi_app.get("/api/status")
     async def api_status() -> dict[str, Any]:
         snap = runtime.collector.latest_snapshot
@@ -400,15 +429,19 @@ def create_app(
             feed_age_s = round(max(0.0, (now_utc - snap.as_of_utc).total_seconds()), 1)
 
         if runtime.settings.india_key_status.partial:
-            key_badge = "Setup error · partial key"
+            key_badge = "Auth failed · partial key"
         elif runtime.settings.india_key_status.configured:
-            if runtime.india_auth_effective_ok():
+            if runtime.india_auth.state == AuthState.VERIFIED and runtime.india_auth_effective_ok():
                 key_badge = "India read-only key verified"
+            elif runtime.india_auth.state == AuthState.VERIFYING:
+                key_badge = "Verification in progress"
+            elif runtime.india_auth.state == AuthState.VERIFIED:
+                key_badge = "Verification stale · re-checking"
             else:
                 cat = runtime.india_auth.error_category
                 key_badge = f"India key failed ({cat})" if cat else "India key check failed"
         else:
-            key_badge = "Public data · team key pending"
+            key_badge = "Public market data only"
 
         all_series = runtime.history_store.list_series()
         oct_present = any(s.event_id == OCT_10_2025_EVENT_ID for s in all_series)

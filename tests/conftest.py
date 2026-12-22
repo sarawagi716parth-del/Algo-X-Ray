@@ -198,6 +198,22 @@ def make_fixture_stress_days(n_days: int = 10) -> list[StressDaySummary]:
     return days
 
 
+def make_fixture_hourly_bars(n: int = 120) -> tuple[list[CandleBar], list[CandleBar]]:
+    """Shared deterministic hourly BTC/ETH fixture bars for ES99, ML, and browser E2E tests."""
+    t0 = datetime(2026, 9, 1, 0, 0, tzinfo=timezone.utc)
+    btc: list[CandleBar] = []
+    eth: list[CandleBar] = []
+    b_px, e_px = 50000.0, 2000.0
+    for i in range(n):
+        t = t0 + timedelta(hours=i)
+        ts = int(t.timestamp())
+        b_px = b_px * (1.0 + (0.006 if i % 3 == 0 else -0.004))
+        e_px = e_px * (1.0 + (0.008 if i % 4 == 0 else -0.005))
+        btc.append(CandleBar(timestamp=ts, time_utc=t, open=b_px, high=b_px * 1.01, low=b_px * 0.99, close=b_px))
+        eth.append(CandleBar(timestamp=ts, time_utc=t, open=e_px, high=e_px * 1.01, low=e_px * 0.99, close=e_px))
+    return btc, eth
+
+
 @pytest.fixture
 def fixture_snapshot() -> MarketSnapshot:
     return make_fixture_snapshot()
